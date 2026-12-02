@@ -2,3 +2,5 @@
 .work
 data
 xd-network
+config.key
+.config-key-*

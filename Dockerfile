@@ -1,7 +1,10 @@
 FROM golang:1.26.1-alpine AS build
 WORKDIR /src
-COPY go.mod *.go index.html ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /xd-network .
+RUN apk add --no-cache gcc musl-dev
+COPY go.mod go.sum ./
+RUN go mod download
+COPY src/ ./src/
+RUN CGO_ENABLED=1 go build -trimpath -ldflags='-s -w -linkmode external -extldflags "-static"' -o /xd-network ./src
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

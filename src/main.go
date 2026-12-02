@@ -42,6 +42,7 @@ type app struct {
 func main() {
 	port := flag.Int("port", 8765, "Web 页面端口")
 	dataDir := flag.String("data", "./data", "数据目录")
+	keyPath := flag.String("key", "./config.key", "加密密钥文件")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		log.Fatal("Web 页面端口须在 1 至 65535 之间")
@@ -58,10 +59,11 @@ func main() {
 	}
 	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	settings, err := openSettings(root, *dataDir)
+	settings, err := openSettings(root, *dataDir, *keyPath)
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer settings.store.db.Close()
 	service := &app{
 		settings: settings,
 		portal:   newPortalClient(),
@@ -132,7 +134,7 @@ func (a *app) save(response http.ResponseWriter, request *http.Request) {
 		http.Error(response, "表单格式错误", http.StatusBadRequest)
 		return
 	}
-	message, err := a.settings.save(request.PostForm)
+	message, err := a.settings.save(request.Context(), request.PostForm)
 	if err != nil {
 		a.writeLog("保存配置失败，检查数据目录权限和可用空间")
 		http.Error(response, "保存配置失败", http.StatusInternalServerError)

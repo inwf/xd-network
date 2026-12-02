@@ -1,4 +1,6 @@
 /.work/
 /xd-network
+/config.key
+/.config-key-*
 /data/*
 !/data/.gitkeep
