@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>校园网自动登录</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f4f6f8; color: #1c2430; }
+    main { box-sizing: border-box; width: min(100% - 32px, 560px); margin: 48px auto; padding: 28px; background: white; border: 1px solid #dfe4ea; border-radius: 14px; box-shadow: 0 12px 32px #18223012; }
+    h1 { margin: 0 0 18px; font-size: 24px; } p { color: #5d6876; line-height: 1.6; }
+    label { display: block; margin: 18px 0 7px; font-weight: 600; } input, select { box-sizing: border-box; width: 100%; padding: 11px 12px; font: inherit; border: 1px solid #cbd3dc; border-radius: 8px; background: #fff; }
+    button { width: 100%; margin-top: 24px; padding: 12px; border: 0; border-radius: 8px; background: #1664d8; color: white; font: inherit; font-weight: 700; cursor: pointer; } button:hover { background: #0e4fae; }
+    .notice { margin: 0 0 18px; padding: 11px 12px; border-radius: 8px; background: #eef5ff; color: #194c8d; } .error { background: #fff0f0; color: #a22c2c; }
+    .status { margin-top: 24px; padding-top: 18px; border-top: 1px solid #e5e9ee; } small { color: #6e7885; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>校园网自动登录</h1>
+    {{if .Message}}<div class="notice {{if .Error}}error{{end}}">{{.Message}}</div>{{end}}
+    <form method="post" action="/settings">
+      <label for="username">账号</label>
+      <input id="username" name="username" value="{{.Username}}" autocomplete="username" maxlength="128" required>
+      <label for="password">密码{{if .PasswordSet}}（已设置）{{end}}</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" maxlength="512" {{if not .PasswordSet}}required{{end}}>
+      {{if .PasswordSet}}<small>留空沿用已保存的密码。</small>{{end}}
+      <label for="carrier">运营商</label>
+      <select id="carrier" name="carrier">
+        <option value="" {{if eq .Carrier ""}}selected{{end}}>校园网</option>
+        <option value="@dx" {{if eq .Carrier "@dx"}}selected{{end}}>中国电信</option>
+        <option value="@lt" {{if eq .Carrier "@lt"}}selected{{end}}>中国联通</option>
+        <option value="@yd" {{if eq .Carrier "@yd"}}selected{{end}}>中国移动</option>
+      </select>
+      <label for="interval">检测间隔（秒）</label>
+      <input id="interval" name="interval" type="number" min="5" max="86400" value="{{.Interval}}" required>
+      <button type="submit">保存设置</button>
+    </form>
+    <section class="status">
+      <strong>运行状态</strong>
+      <p>{{.Status}}</p>
+      {{if .CheckedAt}}<small>最近检测时间 {{.CheckedAt}}</small>{{end}}
+    </section>
+  </main>
+</body>
+</html>

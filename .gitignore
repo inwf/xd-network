@@ -1,0 +1,4 @@
+/.work/
+/xd-network
+/data/*
+!/data/.gitkeep

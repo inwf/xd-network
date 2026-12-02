@@ -1,0 +1,23 @@
+services:
+  xd-network:
+    build: .
+    image: xd-network:local
+    command: ["-port", "${XD_NETWORK_PORT:-8765}"]
+    network_mode: host
+    extra_hosts:
+      - "w.xidian.edu.cn:10.255.44.33"
+    restart: unless-stopped
+    mem_limit: 32m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GOMAXPROCS: "1"
+      GOMEMLIMIT: 16MiB
+    volumes:
+      - ./data:/data
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
