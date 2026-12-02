@@ -6,7 +6,9 @@
   <title>校园网自动登录</title>
   <style>
     :root { color-scheme: light; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f4f6f8; color: #1c2430; }
-    main { box-sizing: border-box; width: min(100% - 32px, 560px); margin: 48px auto; padding: 28px; background: white; border: 1px solid #dfe4ea; border-radius: 14px; box-shadow: 0 12px 32px #18223012; }
+    main { box-sizing: border-box; width: min(100% - 32px, 560px); margin: 48px auto 30px; padding: 28px; background: white; border: 1px solid #dfe4ea; border-radius: 14px; box-shadow: 0 12px 32px #18223012; }
+    footer { width: min(100% - 32px, 560px); margin: 0 auto 30px; color: #6e7885; font-size: 13px; line-height: 1.6; text-align: center; }
+    footer a { color: #1664d8; text-decoration: none; } footer a:hover { text-decoration: underline; }
     h1 { margin: 0 0 18px; font-size: 24px; } p { color: #5d6876; line-height: 1.6; }
     label { display: block; margin: 18px 0 7px; font-weight: 600; } input, select { box-sizing: border-box; width: 100%; padding: 11px 12px; font: inherit; border: 1px solid #cbd3dc; border-radius: 8px; background: #fff; }
     button { width: 100%; margin-top: 24px; padding: 12px; border: 0; border-radius: 8px; background: #1664d8; color: white; font: inherit; font-weight: 700; cursor: pointer; } button:hover { background: #0e4fae; }
@@ -41,5 +43,6 @@
       {{if .CheckedAt}}<small>最近检测时间 {{.CheckedAt}}</small>{{end}}
     </section>
   </main>
+  <footer>如果 xd-network 帮你更方便地保持校园网连接，欢迎在 <a href="https://github.com/inwf/xd-network">GitHub 上点亮 Star</a>，让更多人发现它。</footer>
 </body>
 </html>
