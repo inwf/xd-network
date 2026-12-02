@@ -2,11 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,34 +42,22 @@ type checkStatus struct {
 type settings struct {
 	mu     sync.RWMutex
 	root   context.Context
-	file   string
+	store  *configStore
 	config config
 	status checkStatus
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-func openSettings(ctx context.Context, dir string) (*settings, error) {
-	file := filepath.Join(dir, "config.json")
-	cfg := config{Interval: 60}
-	data, err := os.ReadFile(file)
-	if err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return nil, errors.New("无法解析 config.json")
-		}
-		if message := cfg.validate(); message != "" {
-			return nil, errors.New(message)
-		}
-		if err := os.Chmod(file, 0600); err != nil {
-			return nil, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+func openSettings(ctx context.Context, dir, keyPath string) (*settings, error) {
+	store, cfg, err := openConfigStore(ctx, dir, keyPath)
+	if err != nil {
 		return nil, err
 	}
 	configCtx, cancel := context.WithCancel(ctx)
 	return &settings{
 		root:   ctx,
-		file:   file,
+		store:  store,
 		config: cfg,
 		status: checkStatus{Message: "等待检测"},
 		ctx:    configCtx,
@@ -98,7 +82,7 @@ func (s *settings) record(ctx context.Context, message string) (applied, changed
 	return true, changed
 }
 
-func (s *settings) save(form url.Values) (string, error) {
+func (s *settings) save(ctx context.Context, form url.Values) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	interval, err := strconv.Atoi(form.Get("interval"))
@@ -120,7 +104,7 @@ func (s *settings) save(form url.Values) (string, error) {
 	if cfg == s.config {
 		return "", nil
 	}
-	if err := writeConfig(s.file, cfg); err != nil {
+	if err := s.store.save(ctx, cfg); err != nil {
 		return "", err
 	}
 	s.cancel()
@@ -128,24 +112,4 @@ func (s *settings) save(form url.Values) (string, error) {
 	s.status = checkStatus{Message: "等待检测"}
 	s.ctx, s.cancel = context.WithCancel(s.root)
 	return "", nil
-}
-
-func writeConfig(path string, cfg config) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".config-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if err := json.NewEncoder(file).Encode(cfg); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
 }
