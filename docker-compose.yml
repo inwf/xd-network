@@ -2,7 +2,7 @@ services:
   xd-network:
     build: .
     image: xd-network:local
-    command: ["-port", "${XD_NETWORK_PORT:-8765}", "-key", "/keys/config.key"]
+    command: ["-port", "${XD_NETWORK_PORT:-1124}"]
     network_mode: host
     extra_hosts:
       - "w.xidian.edu.cn:10.255.44.33"
@@ -16,12 +16,8 @@ services:
       GOMEMLIMIT: 16MiB
     volumes:
       - ./data:/data
-      - config-key:/keys
     logging:
       driver: local
       options:
         max-size: "1m"
         max-file: "2"
-
-volumes:
-  config-key:

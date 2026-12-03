@@ -40,9 +40,8 @@ type app struct {
 }
 
 func main() {
-	port := flag.Int("port", 8765, "Web 页面端口")
+	port := flag.Int("port", 1124, "Web 页面端口")
 	dataDir := flag.String("data", "./data", "数据目录")
-	keyPath := flag.String("key", "./config.key", "加密密钥文件")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		log.Fatal("Web 页面端口须在 1 至 65535 之间")
@@ -59,7 +58,7 @@ func main() {
 	}
 	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	settings, err := openSettings(root, *dataDir, *keyPath)
+	settings, err := openSettings(root, *dataDir)
 	if err != nil {
 		log.Fatal(err)
 	}
