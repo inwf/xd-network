@@ -1,5 +1,6 @@
 .DS_Store
 /.work/
+/compose.yaml
 /xd-network
 /config.key
 /.config-key-*
