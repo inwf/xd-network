@@ -37,9 +37,11 @@ type pageData struct {
 }
 
 type app struct {
-	settings *settings
-	portal   *portalClient
-	logs     dailyLogs
+	settings      *settings
+	portal        *portalClient
+	ipPortal      *portalClient
+	logs          dailyLogs
+	usingPortalIP bool
 }
 
 func main() {
@@ -68,7 +70,8 @@ func main() {
 	defer settings.store.db.Close()
 	service := &app{
 		settings: settings,
-		portal:   newPortalClient(),
+		portal:   newPortalClient(portalURL, ""),
+		ipPortal: newPortalClient("https://"+portalIP, portalHost),
 		logs:     logs,
 	}
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(*port))
@@ -193,7 +196,18 @@ func (a *app) check(ctx context.Context, cfg config) {
 		a.update(ctx, "公网连接正常", true)
 		return
 	}
-	ip, err := a.portal.status(ctx)
+	portal := a.portal
+	ip, err := portal.status(ctx)
+	defer func() {
+		if a.usingPortalIP && portal == a.portal && ctx.Err() == nil && !errors.Is(err, errPortalUnavailable) {
+			a.usingPortalIP = false
+			a.writeLog("校园网认证域名恢复访问，改用域名 " + portalHost)
+		}
+	}()
+	if a.switchToPortalIP(ctx, err) {
+		portal = a.ipPortal
+		ip, err = portal.status(ctx)
+	}
 	if err != nil {
 		a.update(ctx, "无法确认校园网认证状态，"+err.Error(), true)
 		return
@@ -205,17 +219,37 @@ func (a *app) check(ctx context.Context, cfg config) {
 	if !a.update(ctx, "校园网认证离线，正在重新登录", false) {
 		return
 	}
-	if err := a.portal.login(ctx, cfg, ip); err != nil {
+	err = portal.login(ctx, cfg, ip)
+	if portal == a.portal && a.switchToPortalIP(ctx, err) {
+		portal = a.ipPortal
+		// 认证请求超时后重新查询状态，避免重复提交已经成功的请求。
+		ip, err = portal.status(ctx)
+		if err == nil && ip.IsValid() {
+			err = portal.login(ctx, cfg, ip)
+		}
+	}
+	if err != nil {
 		a.update(ctx, "重新登录失败，"+err.Error(), false)
 		return
 	}
 	if !a.portal.online(ctx) {
-		a.update(ctx, "网关接受认证，公网检测尚未通过", false)
+		a.update(ctx, "校园网认证在线，公网检测尚未通过", false)
 		return
 	}
 	if a.update(ctx, "公网连接正常", false) {
 		a.writeLog("重新登录成功，公网连接已恢复")
 	}
+}
+
+func (a *app) switchToPortalIP(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || !errors.Is(err, errPortalUnavailable) {
+		return false
+	}
+	if !a.usingPortalIP {
+		a.usingPortalIP = true
+		a.writeLog("校园网认证域名访问失败，改用网关 IP " + portalIP)
+	}
+	return true
 }
 
 func (a *app) update(ctx context.Context, message string, onlyOnChange bool) bool {

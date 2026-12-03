@@ -15,22 +15,22 @@
 
 ### 拉取预构建镜像
 
-将 `compose.prebuilt.yaml` 下载到部署目录，保留文件名，然后在该目录执行下面的命令。 [compose.prebuilt.yaml 文件页面](compose.prebuilt.yaml)
+将 `compose.prebuilt.yml` 下载到部署目录，保留文件名，然后在该目录执行下面的命令。 [compose.prebuilt.yml 文件页面](compose.prebuilt.yml)
 
 ```bash
-docker compose -f compose.prebuilt.yaml up -d --pull always
+docker compose -f compose.prebuilt.yml up -d --pull always
 ```
 
-如果服务器无法访问 GitHub Container Registry，按 `compose.prebuilt.yaml` 中的注释将 `image` 替换为毫秒镜像地址。更新服务时再次执行同一条命令。
+如果服务器无法访问 GitHub Container Registry，按 `compose.prebuilt.yml` 中的注释将 `image` 替换为毫秒镜像地址。更新服务时再次执行同一条命令。
 
 ### 从源代码构建
 
-克隆仓库后，使用 `compose.build.yaml` 在本地构建镜像并启动服务。
+克隆仓库后，使用 `compose.build.yml` 在本地构建镜像并启动服务。
 
 ```bash
 git clone https://github.com/inwf/xd-network.git
 cd xd-network
-docker compose -f compose.build.yaml up -d --build
+docker compose -f compose.build.yml up -d --build
 ```
 
 ## 设置
