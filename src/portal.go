@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,16 +18,20 @@ import (
 )
 
 const (
-	portalURL = "https://w.xidian.edu.cn"
-	probeURL  = "https://connect.rom.miui.com/generate_204"
-	accessID  = "8"
-	callback  = "xdNetwork"
+	portalHost = "w.xidian.edu.cn"
+	portalURL  = "https://" + portalHost
+	portalIP   = "10.255.44.33"
+	probeURL   = "https://connect.rom.miui.com/generate_204"
+	accessID   = "8"
+	callback   = "xdNetwork"
 )
 
 var gatewayCode = regexp.MustCompile(`^(?:E[0-9]{4}|[1-9][0-9]{0,4})$`)
+var errPortalUnavailable = errors.New("无法访问校园网网关")
 
 type portalClient struct {
-	http *http.Client
+	baseURL string
+	http    *http.Client
 }
 
 type gatewayReply struct {
@@ -37,22 +42,26 @@ type gatewayReply struct {
 	Challenge string          `json:"challenge"`
 }
 
-func newPortalClient() *portalClient {
+func newPortalClient(baseURL, serverName string) *portalClient {
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
-	return &portalClient{http: &http.Client{
-		Timeout: 6 * time.Second,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "tcp4", address)
+	return &portalClient{
+		baseURL: baseURL,
+		http: &http.Client{
+			Timeout: 6 * time.Second,
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+					return dialer.DialContext(ctx, "tcp4", address)
+				},
+				TLSClientConfig:        &tls.Config{ServerName: serverName},
+				MaxIdleConns:           2,
+				IdleConnTimeout:        30 * time.Second,
+				MaxResponseHeaderBytes: 32 << 10,
 			},
-			MaxIdleConns:           2,
-			IdleConnTimeout:        30 * time.Second,
-			MaxResponseHeaderBytes: 32 << 10,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}}
+	}
 }
 
 func (p *portalClient) online(ctx context.Context) bool {
@@ -129,33 +138,33 @@ func (p *portalClient) login(ctx context.Context, cfg config, ip netip.Addr) err
 func (p *portalClient) request(ctx context.Context, endpoint string, args url.Values) (gatewayReply, error) {
 	args.Set("callback", callback)
 	args.Set("_", strconv.FormatInt(time.Now().UnixMilli(), 10))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, portalURL+"/cgi-bin/"+endpoint+"?"+args.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/cgi-bin/"+endpoint+"?"+args.Encode(), nil)
 	if err != nil {
 		panic(err)
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {
 		// HTTP 错误可能包含查询参数，因此使用固定消息。
-		return gatewayReply{}, errors.New("无法连接校园网网关")
+		return gatewayReply{}, errPortalUnavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return gatewayReply{}, fmt.Errorf("网关返回 HTTP %d", resp.StatusCode)
+		return gatewayReply{}, fmt.Errorf("%w，网关返回 HTTP %d", errPortalUnavailable, resp.StatusCode)
 	}
 	const maxBody = 128 << 10
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
-		return gatewayReply{}, errors.New("无法读取网关响应")
+		return gatewayReply{}, fmt.Errorf("%w，无法读取网关响应", errPortalUnavailable)
 	}
 	content, ok := bytes.CutPrefix(bytes.TrimSpace(body), []byte(callback+"("))
 	if !ok {
-		return gatewayReply{}, errors.New("网关响应格式错误")
+		return gatewayReply{}, fmt.Errorf("%w，网关响应格式错误", errPortalUnavailable)
 	}
 	content = bytes.TrimSuffix(content, []byte(";"))
 	content, ok = bytes.CutSuffix(content, []byte(")"))
 	var reply gatewayReply
 	if !ok || json.Unmarshal(content, &reply) != nil || reply.Error == "" {
-		return gatewayReply{}, errors.New("网关响应格式错误")
+		return gatewayReply{}, fmt.Errorf("%w，网关响应格式错误", errPortalUnavailable)
 	}
 	return reply, nil
 }

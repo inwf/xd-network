@@ -5,8 +5,6 @@ services:
     pull_policy: build
     command: ["-port", "${XD_NETWORK_PORT:-1124}"]
     network_mode: host
-    extra_hosts:
-      - "w.xidian.edu.cn:10.255.44.33"
     restart: unless-stopped
     mem_limit: 16m
     read_only: true
