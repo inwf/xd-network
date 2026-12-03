@@ -42,7 +42,10 @@ function cancelClose() {
 }
 
 function scheduleClose() {
-  closeTimer ??= setTimeout(() => showSubmenu(false), closeDelay);
+  closeTimer ??= setTimeout(() => {
+    closeTimer = undefined;
+    if (!submenu.contains(document.activeElement)) showSubmenu(false);
+  }, closeDelay);
 }
 
 function showSubmenu(show) {
