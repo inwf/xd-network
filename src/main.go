@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"errors"
 	"flag"
 	"html/template"
@@ -19,6 +19,9 @@ import (
 
 //go:embed index.html
 var pageHTML string
+
+//go:embed assets
+var pageAssets embed.FS
 
 var pageTemplate = template.Must(template.New("settings").Parse(pageHTML))
 
@@ -82,6 +85,7 @@ func main() {
 		service.render(w, http.StatusOK, message)
 	})
 	handler.HandleFunc("POST /settings", service.save)
+	handler.Handle("GET /assets/{file}", http.FileServer(http.FS(pageAssets)))
 	server := &http.Server{
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       5 * time.Second,
@@ -95,7 +99,7 @@ func main() {
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			handler.ServeHTTP(w, r)
 		}),

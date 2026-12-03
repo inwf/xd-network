@@ -3,171 +3,104 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
   <title>校园网自动登录</title>
-  <style>
-    :root {
-      color-scheme: light;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      color: #192438;
-      background: #f4f6fa;
-      --muted: #53627a;
-      --border: #dce3ed;
-      --accent: #1857b8;
-    }
-
-    *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; }
-
-    .container {
-      width: min(1120px, calc(100% - 64px));
-      margin-inline: auto;
-    }
-
-    .page-header { padding-block: 48px 24px; }
-    h1 { margin: 0; font-size: clamp(26px, 4vw, 34px); }
-    h2 { margin: 0; font-size: 18px; }
-    a { color: var(--accent); }
-
-    .dashboard {
-      display: grid;
-      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-      align-items: start;
-      gap: 24px;
-    }
-
-    .panel {
-      min-width: 0;
-      padding: 28px;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      background: #fff;
-    }
-
-    form { margin-top: 24px; }
-    .fields {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 20px;
-    }
-
-    label { display: block; margin-bottom: 8px; font-weight: 600; }
-    input, select {
-      width: 100%;
-      min-height: 44px;
-      padding: 9px 12px;
-      border: 1px solid #a9b6c9;
-      border-radius: 6px;
-      background: #fff;
-      color: inherit;
-      font: inherit;
-    }
-
-    .hint { display: block; margin-top: 8px; color: var(--muted); }
-    button {
-      min-height: 44px;
-      margin-top: 24px;
-      padding: 9px 20px;
-      border: 0;
-      border-radius: 6px;
-      background: var(--accent);
-      color: #fff;
-      font: inherit;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    button:hover { background: #104691; }
-    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-
-    .notice {
-      margin: 16px 0 0;
-      padding: 10px 12px;
-      border-radius: 6px;
-      background: #eef5ff;
-      color: #194c8d;
-    }
-
-    .notice.error { background: #fff0f0; color: #a22c2c; }
-    .status-message { margin: 20px 0 0; line-height: 1.6; overflow-wrap: anywhere; }
-    .last-check {
-      display: grid;
-      gap: 6px;
-      margin: 20px 0 0;
-      padding-top: 16px;
-      border-top: 1px solid var(--border);
-      font-size: 14px;
-    }
-
-    .last-check dt { color: var(--muted); }
-    .last-check dd { margin: 0; font-variant-numeric: tabular-nums; }
-    footer {
-      padding-block: 24px 32px;
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.6;
-      text-align: center;
-    }
-
-    @media (max-width: 800px) {
-      .container { width: calc(100% - 32px); }
-      .dashboard { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-      .page-header { padding-block: 28px 20px; }
-    }
-
-    @media (max-width: 520px) {
-      .panel { padding: 20px; }
-      .fields { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-      button { width: 100%; }
-    }
-  </style>
+  <link rel="stylesheet" href="/assets/settings.css">
+  <script src="/assets/carrier.js" defer></script>
 </head>
 <body>
-  <header class="container page-header">
-    <h1>校园网自动登录</h1>
+  <!-- Reicon Outline，见 assets/Reicon-LICENSE.txt。 -->
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="icon-wifi" viewBox="0 0 24 24">
+      <path d="M4.91003 11.84C9.21003 8.51998 14.8 8.51998 19.1 11.84M2 8.35998C8.06 3.67998 15.94 3.67998 22 8.35998M6.79004 15.49C9.94004 13.05 14.05 13.05 17.2 15.49M9.40002 19.15C10.98 17.93 13.03 17.93 14.61 19.15"/>
+    </symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24">
+      <polyline points="8.6666 3.6667 17 12 8.6666 20.3333"/>
+    </symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24">
+      <path d="M12 12C14.7614 12 17 9.76142 17 7C17 4.23858 14.7614 2 12 2C9.23858 2 7 4.23858 7 7C7 9.76142 9.23858 12 12 12Z"/>
+      <path d="M20.5899 22C20.5899 18.13 16.7399 15 11.9999 15C7.25991 15 3.40991 18.13 3.40991 22"/>
+    </symbol>
+    <symbol id="icon-lock" viewBox="0 0 24 24">
+      <path d="M6 10V8C6 4.69 7 2 12 2C17 2 18 4.69 18 8V10"/>
+      <path d="M12 18.5C13.3807 18.5 14.5 17.3807 14.5 16C14.5 14.6193 13.3807 13.5 12 13.5C10.6193 13.5 9.5 14.6193 9.5 16C9.5 17.3807 10.6193 18.5 12 18.5Z"/>
+      <path d="M17 22H7C3 22 2 21 2 17V15C2 11 3 10 7 10H17C21 10 22 11 22 15V17C22 21 21 22 17 22Z"/>
+    </symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24">
+      <path d="M14.4301 5.92993L20.5001 11.9999L14.4301 18.0699M3.5 12H20.33"/>
+    </symbol>
+  </svg>
+  <header class="shell site-header">
+    <span class="brand-mark"><span class="icon" aria-hidden="true"><svg><use href="#icon-wifi"/></svg></span></span>
+    <span>校园网络</span>
   </header>
-  <main class="container dashboard">
-    <section class="panel" aria-labelledby="settings-title">
-      <h2 id="settings-title">登录设置</h2>
-      {{if .Message}}<p class="notice{{if .Error}} error{{end}}" role="{{if .Error}}alert{{else}}status{{end}}">{{.Message}}</p>{{end}}
+  <main class="shell dashboard">
+    <section class="settings" aria-labelledby="settings-title">
+      <h1 id="settings-title">校园网自动登录</h1>
       <form method="post" action="/settings">
         <div class="fields">
-          <div>
+          <div class="credential-field">
             <label for="username">账号</label>
-            <input id="username" name="username" value="{{.Username}}" autocomplete="username" maxlength="128" required>
+            <div class="field-control">
+              <span class="icon field-icon" aria-hidden="true"><svg><use href="#icon-user"/></svg></span>
+              <input id="username" name="username" value="{{.Username}}" placeholder="学号或工号" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required>
+            </div>
+          </div>
+          <div class="credential-field">
+            <label for="password">密码</label>
+            <div class="field-control">
+              <span class="icon field-icon" aria-hidden="true"><svg><use href="#icon-lock"/></svg></span>
+              <input id="password" name="password" type="password" autocomplete="new-password" maxlength="512" {{if .PasswordSet}}placeholder="已设置"{{else}}required{{end}}>
+            </div>
           </div>
           <div>
-            <label for="password">密码{{if .PasswordSet}}（已设置）{{end}}</label>
-            <input id="password" name="password" type="password" autocomplete="new-password" maxlength="512" {{if .PasswordSet}}aria-describedby="password-hint"{{else}}required{{end}}>
-            {{if .PasswordSet}}<small id="password-hint" class="hint">留空沿用已保存的密码。</small>{{end}}
-          </div>
-          <div>
-            <label for="carrier">运营商</label>
-            <select id="carrier" name="carrier">
-              <option value="" {{if eq .Carrier ""}}selected{{end}}>校园网</option>
-              <option value="@dx" {{if eq .Carrier "@dx"}}selected{{end}}>中国电信</option>
-              <option value="@lt" {{if eq .Carrier "@lt"}}selected{{end}}>中国联通</option>
-              <option value="@yd" {{if eq .Carrier "@yd"}}selected{{end}}>中国移动</option>
-            </select>
+            <label id="carrier-label" for="carrier">运营商</label>
+            <div class="carrier-picker">
+              <select id="carrier" name="carrier">
+                <option value="" {{if eq .Carrier ""}}selected{{end}}>校园网</option>
+                <option value="@dx" {{if eq .Carrier "@dx"}}selected{{end}}>中国电信</option>
+                <option value="@lt" {{if eq .Carrier "@lt"}}selected{{end}}>中国联通</option>
+                <option value="@yd" {{if eq .Carrier "@yd"}}selected{{end}}>中国移动</option>
+              </select>
+              <button id="carrier-trigger" class="carrier-trigger" type="button" aria-labelledby="carrier-label carrier-value" aria-haspopup="menu" aria-expanded="false" aria-controls="carrier-menu" hidden>
+                <span id="carrier-value"></span>
+                <span class="icon chevron-down" aria-hidden="true"><svg><use href="#icon-chevron"/></svg></span>
+              </button>
+              <div class="carrier-menus" hidden>
+                <div id="carrier-menu" class="menu" role="menu" aria-labelledby="carrier-label">
+                  <button id="carrier-group" class="menu-item" type="button" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-controls="carrier-submenu">
+                    运营商账号
+                    <span class="icon submenu-chevron" aria-hidden="true"><svg><use href="#icon-chevron"/></svg></span>
+                  </button>
+                </div>
+                <div id="carrier-submenu" class="menu submenu" role="menu" aria-labelledby="carrier-group" hidden></div>
+              </div>
+            </div>
           </div>
           <div>
             <label for="interval">检测间隔（秒）</label>
             <input id="interval" name="interval" type="number" min="5" max="86400" value="{{.Interval}}" required>
           </div>
         </div>
-        <button type="submit">保存设置</button>
+        <div class="form-actions">
+          <button class="save" type="submit">
+            保存设置
+            <span class="icon" aria-hidden="true"><svg><use href="#icon-arrow"/></svg></span>
+          </button>
+          {{if .Message}}<p class="notice" role="{{if .Error}}alert{{else}}status{{end}}">{{.Message}}</p>{{end}}
+        </div>
       </form>
+      <section class="connection" aria-label="运行状态">
+        <p class="status-message">{{.Status}}</p>
+        {{if .CheckedAt}}<p class="last-check">最近检测 {{.CheckedAt}}</p>{{end}}
+      </section>
     </section>
-    <section class="panel" aria-labelledby="status-title">
-      <h2 id="status-title">运行状态</h2>
-      <p class="status-message">{{.Status}}</p>
-      {{if .CheckedAt}}
-      <dl class="last-check">
-        <dt>最近检测时间</dt>
-        <dd>{{.CheckedAt}}</dd>
-      </dl>
-      {{end}}
-    </section>
+    <!-- 图书馆照片来自 Unsplash，https://images.unsplash.com/photo-1564981797816-1043664bf78d -->
+    <picture>
+      <source media="(max-width: 767px)" srcset="/assets/campus-small.webp">
+      <img class="campus-photo" src="/assets/campus.webp" width="960" height="1050" alt="">
+    </picture>
   </main>
-  <footer class="container">如果 xd-network 让你更省心地保持校园网连接，欢迎在 <a href="https://github.com/inwf/xd-network">GitHub</a> 上点亮 Star，让更多人发现它。</footer>
+  <footer class="shell">如果 xd-network 对你有所帮助，欢迎在 <a href="https://github.com/inwf/xd-network">GitHub</a> 上点亮 Star，让更多人发现它。</footer>
 </body>
 </html>

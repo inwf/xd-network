@@ -37,4 +37,4 @@ ssh -N -L 1124:127.0.0.1:1124 用户名@服务器地址
 tail -F "data/xd-network-$(TZ=Asia/Shanghai date +%F).log"
 ```
 
-<p align="center"><sub>如果 xd-network 让你更省心地保持校园网连接，欢迎在 <a href="https://github.com/inwf/xd-network">GitHub</a> 上点亮 Star，让更多人发现它。</sub></p>
+<p align="center"><sub>如果 xd-network 对你有所帮助，欢迎在 <a href="https://github.com/inwf/xd-network">GitHub</a> 上点亮 Star，让更多人发现它。</sub></p>
