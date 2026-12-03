@@ -10,10 +10,10 @@ import (
 )
 
 type config struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Carrier  string `json:"carrier"`
-	Interval int    `json:"interval_seconds"`
+	Username string
+	Password string
+	Carrier  string
+	Interval int
 }
 
 func (c config) validate() string {
@@ -49,8 +49,8 @@ type settings struct {
 	cancel context.CancelFunc
 }
 
-func openSettings(ctx context.Context, dir, keyPath string) (*settings, error) {
-	store, cfg, err := openConfigStore(ctx, dir, keyPath)
+func openSettings(ctx context.Context, dir string) (*settings, error) {
+	store, cfg, err := openConfigStore(ctx, dir)
 	if err != nil {
 		return nil, err
 	}

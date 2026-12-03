@@ -6,7 +6,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -23,7 +22,7 @@ type configStore struct {
 	cipher cipher.AEAD
 }
 
-func openConfigStore(ctx context.Context, dataDir, keyPath string) (*configStore, config, error) {
+func openConfigStore(ctx context.Context, dataDir string) (*configStore, config, error) {
 	path, err := filepath.Abs(filepath.Join(dataDir, "config.db"))
 	if err != nil {
 		return nil, config{}, err
@@ -44,7 +43,7 @@ func openConfigStore(ctx context.Context, dataDir, keyPath string) (*configStore
 	}
 	db.SetMaxOpenConns(1)
 	store := &configStore{db: db}
-	cfg, err := store.initialize(ctx, filepath.Join(dataDir, "config.json"), keyPath)
+	cfg, err := store.initialize(ctx, filepath.Join(dataDir, "config.key"))
 	if err != nil {
 		db.Close()
 		return nil, config{}, err
@@ -52,7 +51,7 @@ func openConfigStore(ctx context.Context, dataDir, keyPath string) (*configStore
 	return store, cfg, nil
 }
 
-func (s *configStore) initialize(ctx context.Context, legacyPath, keyPath string) (config, error) {
+func (s *configStore) initialize(ctx context.Context, keyPath string) (config, error) {
 	_, err := s.db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -92,47 +91,21 @@ func (s *configStore) initialize(ctx context.Context, legacyPath, keyPath string
 		return config{}, err
 	}
 	if empty {
-		stored.Interval = 60
-	} else {
-		nonceSize := s.cipher.NonceSize()
-		if len(encrypted) < nonceSize {
-			return config{}, errors.New("SQLite 中的密码密文不完整")
-		}
-		plaintext, err := s.cipher.Open(nil, encrypted[:nonceSize], encrypted[nonceSize:], nil)
-		if err != nil {
-			return config{}, errors.New("无法解密 SQLite 中的密码，请检查加密密钥")
-		}
-		stored.Password = string(plaintext)
-		if message := stored.validate(); message != "" {
-			return config{}, errors.New(message)
-		}
+		return config{Interval: 60}, nil
 	}
-
-	data, err := os.ReadFile(legacyPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return stored, nil
+	nonceSize := s.cipher.NonceSize()
+	if len(encrypted) < nonceSize {
+		return config{}, errors.New("SQLite 中的密码密文不完整")
 	}
+	plaintext, err := s.cipher.Open(nil, encrypted[:nonceSize], encrypted[nonceSize:], nil)
 	if err != nil {
-		return config{}, err
+		return config{}, errors.New("无法解密 SQLite 中的密码，请检查加密密钥")
 	}
-	var legacy config
-	if err := json.Unmarshal(data, &legacy); err != nil {
-		return config{}, errors.New("无法解析旧版 config.json")
-	}
-	if message := legacy.validate(); message != "" {
+	stored.Password = string(plaintext)
+	if message := stored.validate(); message != "" {
 		return config{}, errors.New(message)
 	}
-	if empty {
-		if err := s.save(ctx, legacy); err != nil {
-			return config{}, fmt.Errorf("迁移校园网设置失败，%w", err)
-		}
-	} else if stored != legacy {
-		return config{}, errors.New("SQLite 与旧版 config.json 的设置不同，请确认要保留的设置")
-	}
-	if err := os.Remove(legacyPath); err != nil {
-		return config{}, fmt.Errorf("移除旧版 config.json 失败，%w", err)
-	}
-	return legacy, nil
+	return stored, nil
 }
 
 func (s *configStore) save(ctx context.Context, cfg config) error {

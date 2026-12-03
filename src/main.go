@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -41,15 +40,11 @@ type app struct {
 }
 
 func main() {
-	port := flag.Int("port", 8765, "Web 页面端口")
+	port := flag.Int("port", 1124, "Web 页面端口")
 	dataDir := flag.String("data", "./data", "数据目录")
-	keyPath := flag.String("key", "", "加密密钥文件，默认使用数据目录中的 config.key")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		log.Fatal("Web 页面端口须在 1 至 65535 之间")
-	}
-	if *keyPath == "" {
-		*keyPath = filepath.Join(*dataDir, "config.key")
 	}
 	if err := os.MkdirAll(*dataDir, 0700); err != nil {
 		log.Fatal(err)
@@ -63,7 +58,7 @@ func main() {
 	}
 	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	settings, err := openSettings(root, *dataDir, *keyPath)
+	settings, err := openSettings(root, *dataDir)
 	if err != nil {
 		log.Fatal(err)
 	}

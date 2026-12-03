@@ -2,7 +2,7 @@ services:
   xd-network:
     build: .
     image: xd-network:local
-    command: ["-port", "${XD_NETWORK_PORT:-8765}"]
+    command: ["-port", "${XD_NETWORK_PORT:-1124}"]
     network_mode: host
     extra_hosts:
       - "w.xidian.edu.cn:10.255.44.33"

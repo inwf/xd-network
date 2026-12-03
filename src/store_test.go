@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -12,31 +11,20 @@ import (
 	"testing"
 )
 
-func TestSettingsMigrateAndReplacePassword(t *testing.T) {
+func TestSettingsSaveAndReplacePassword(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	dataDir, keyDir := t.TempDir(), t.TempDir()
-	legacyPath := filepath.Join(dataDir, "config.json")
+	dataDir := t.TempDir()
 	databasePath := filepath.Join(dataDir, "config.db")
-	keyPath := filepath.Join(keyDir, "config.key")
+	keyPath := filepath.Join(dataDir, "config.key")
 	before := config{Username: "test-account", Password: "original-password-密碼", Carrier: "@dx", Interval: 30}
-	raw, err := json.Marshal(before)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacyPath, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := openSettings(ctx, dataDir, keyPath)
+	s, err := openSettings(ctx, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.store.db.Close() })
-	if cfg, _, _ := s.current(); cfg != before {
-		t.Fatal("迁移后设置与旧文件不同")
-	}
-	if _, err := os.Stat(legacyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("旧版配置文件仍然存在", err)
+	if cfg, _, _ := s.current(); cfg != (config{Interval: 60}) {
+		t.Fatal("初始设置错误")
 	}
 	for _, path := range []string{databasePath, keyPath} {
 		info, err := os.Stat(path)
@@ -45,7 +33,15 @@ func TestSettingsMigrateAndReplacePassword(t *testing.T) {
 		}
 	}
 
-	form := url.Values{"username": {before.Username}, "carrier": {before.Carrier}, "interval": {"45"}}
+	form := url.Values{
+		"username": {before.Username}, "carrier": {before.Carrier},
+		"interval": {"30"}, "password": {before.Password},
+	}
+	if message, err := s.save(ctx, form); message != "" || err != nil {
+		t.Fatal(message, err)
+	}
+	form.Set("interval", "45")
+	form.Del("password")
 	if message, err := s.save(ctx, form); message != "" || err != nil {
 		t.Fatal(message, err)
 	}
@@ -67,7 +63,7 @@ func TestSettingsMigrateAndReplacePassword(t *testing.T) {
 	if bytes.Contains(contents, []byte(before.Password)) || bytes.Contains(contents, []byte(newPassword)) {
 		t.Fatal("SQLite 文件包含密码明文")
 	}
-	store, after, err := openConfigStore(ctx, dataDir, keyPath)
+	store, after, err := openConfigStore(ctx, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,18 +71,19 @@ func TestSettingsMigrateAndReplacePassword(t *testing.T) {
 	if after != (config{Username: before.Username, Password: newPassword, Carrier: before.Carrier, Interval: 45}) {
 		t.Fatal("重新打开数据库后未读取到最新设置")
 	}
-	missingKeyPath := filepath.Join(keyDir, "missing.key")
-	if _, _, err := openConfigStore(ctx, dataDir, missingKeyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("已有数据库缺少密钥时应停止启动", err)
-	}
-	if _, err := os.Stat(missingKeyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("已有数据库缺少密钥时生成了新密钥", err)
-	}
-	wrongKeyPath := filepath.Join(keyDir, "wrong.key")
-	if err := createKey(wrongKeyPath); err != nil {
+	if err := os.Remove(keyPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := openConfigStore(ctx, dataDir, wrongKeyPath); err == nil || !strings.Contains(err.Error(), "无法解密") {
+	if _, _, err := openConfigStore(ctx, dataDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("已有数据库缺少密钥时应停止启动", err)
+	}
+	if _, err := os.Stat(keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("已有数据库缺少密钥时生成了新密钥", err)
+	}
+	if err := createKey(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := openConfigStore(ctx, dataDir); err == nil || !strings.Contains(err.Error(), "无法解密") {
 		t.Fatal("已有数据库使用错误密钥时应停止启动", err)
 	}
 }
