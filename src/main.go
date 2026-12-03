@@ -37,10 +37,11 @@ type pageData struct {
 }
 
 type app struct {
-	settings *settings
-	portal   *portalClient
-	ipPortal *portalClient
-	logs     dailyLogs
+	settings      *settings
+	portal        *portalClient
+	ipPortal      *portalClient
+	logs          dailyLogs
+	usingPortalIP bool
 }
 
 func main() {
@@ -197,6 +198,12 @@ func (a *app) check(ctx context.Context, cfg config) {
 	}
 	portal := a.portal
 	ip, err := portal.status(ctx)
+	defer func() {
+		if a.usingPortalIP && portal == a.portal && ctx.Err() == nil && !errors.Is(err, errPortalUnavailable) {
+			a.usingPortalIP = false
+			a.writeLog("校园网认证域名恢复访问，改用域名 " + portalHost)
+		}
+	}()
 	if a.switchToPortalIP(ctx, err) {
 		portal = a.ipPortal
 		ip, err = portal.status(ctx)
@@ -214,10 +221,11 @@ func (a *app) check(ctx context.Context, cfg config) {
 	}
 	err = portal.login(ctx, cfg, ip)
 	if portal == a.portal && a.switchToPortalIP(ctx, err) {
+		portal = a.ipPortal
 		// 认证请求超时后重新查询状态，避免重复提交已经成功的请求。
-		ip, err = a.ipPortal.status(ctx)
+		ip, err = portal.status(ctx)
 		if err == nil && ip.IsValid() {
-			err = a.ipPortal.login(ctx, cfg, ip)
+			err = portal.login(ctx, cfg, ip)
 		}
 	}
 	if err != nil {
@@ -237,7 +245,10 @@ func (a *app) switchToPortalIP(ctx context.Context, err error) bool {
 	if ctx.Err() != nil || !errors.Is(err, errPortalUnavailable) {
 		return false
 	}
-	a.writeLog("校园网认证域名访问失败，改用网关 IP " + portalIP)
+	if !a.usingPortalIP {
+		a.usingPortalIP = true
+		a.writeLog("校园网认证域名访问失败，改用网关 IP " + portalIP)
+	}
 	return true
 }
 
