@@ -54,12 +54,18 @@ func openSettings(ctx context.Context, dir string) (*settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	status := "等待检测"
+	if cfg.Username == "" {
+		status = "请先保存账号和密码"
+	} else if cfg.Password == "" {
+		status = "请重新输入校园网密码并保存设置"
+	}
 	configCtx, cancel := context.WithCancel(ctx)
 	return &settings{
 		root:   ctx,
 		store:  store,
 		config: cfg,
-		status: checkStatus{Message: "等待检测"},
+		status: checkStatus{Message: status},
 		ctx:    configCtx,
 		cancel: cancel,
 	}, nil

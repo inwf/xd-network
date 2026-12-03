@@ -18,8 +18,9 @@ import (
 const keySize = 32
 
 type configStore struct {
-	db     *sql.DB
-	cipher cipher.AEAD
+	db      *sql.DB
+	keyPath string
+	cipher  cipher.AEAD
 }
 
 func openConfigStore(ctx context.Context, dataDir string) (*configStore, config, error) {
@@ -42,8 +43,8 @@ func openConfigStore(ctx context.Context, dataDir string) (*configStore, config,
 		return nil, config{}, err
 	}
 	db.SetMaxOpenConns(1)
-	store := &configStore{db: db}
-	cfg, err := store.initialize(ctx, filepath.Join(dataDir, "config.key"))
+	store := &configStore{db: db, keyPath: filepath.Join(dataDir, "config.key")}
+	cfg, err := store.initialize(ctx)
 	if err != nil {
 		db.Close()
 		return nil, config{}, err
@@ -51,7 +52,7 @@ func openConfigStore(ctx context.Context, dataDir string) (*configStore, config,
 	return store, cfg, nil
 }
 
-func (s *configStore) initialize(ctx context.Context, keyPath string) (config, error) {
+func (s *configStore) initialize(ctx context.Context) (config, error) {
 	_, err := s.db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -72,26 +73,18 @@ func (s *configStore) initialize(ctx context.Context, keyPath string) (config, e
 	if err != nil && !empty {
 		return config{}, err
 	}
-	key, err := readKey(keyPath)
-	if empty && errors.Is(err, os.ErrNotExist) {
-		if err := createKey(keyPath); err != nil {
-			return config{}, fmt.Errorf("创建加密密钥失败，%w", err)
-		}
-		key, err = readKey(keyPath)
+	s.cipher, err = openCipher(s.keyPath, empty)
+	if !empty && errors.Is(err, os.ErrNotExist) {
+		return stored, nil
 	}
-	if err != nil {
-		return config{}, fmt.Errorf("读取加密密钥失败，%w", err)
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return config{}, err
-	}
-	s.cipher, err = cipher.NewGCM(block)
 	if err != nil {
 		return config{}, err
 	}
 	if empty {
 		return config{Interval: 60}, nil
+	}
+	if len(encrypted) == 0 {
+		return stored, nil
 	}
 	nonceSize := s.cipher.NonceSize()
 	if len(encrypted) < nonceSize {
@@ -109,6 +102,17 @@ func (s *configStore) initialize(ctx context.Context, keyPath string) (config, e
 }
 
 func (s *configStore) save(ctx context.Context, cfg config) error {
+	if s.cipher == nil {
+		// 记录密码需要重设，确保写入新密钥后即使进程中断也能恢复。
+		if _, err := s.db.ExecContext(ctx, `UPDATE settings SET password_ciphertext = X'' WHERE id = 1`); err != nil {
+			return err
+		}
+		var err error
+		s.cipher, err = openCipher(s.keyPath, true)
+		if err != nil {
+			return err
+		}
+	}
 	nonce := make([]byte, s.cipher.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return err
@@ -122,6 +126,24 @@ func (s *configStore) save(ctx context.Context, cfg config) error {
 		carrier = excluded.carrier, interval_seconds = excluded.interval_seconds`,
 		cfg.Username, sealed, cfg.Carrier, cfg.Interval)
 	return err
+}
+
+func openCipher(path string, createIfMissing bool) (cipher.AEAD, error) {
+	key, err := readKey(path)
+	if createIfMissing && errors.Is(err, os.ErrNotExist) {
+		if err := createKey(path); err != nil {
+			return nil, fmt.Errorf("创建加密密钥失败，%w", err)
+		}
+		key, err = readKey(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取加密密钥失败，%w", err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }
 
 func readKey(path string) ([]byte, error) {
