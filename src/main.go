@@ -173,9 +173,7 @@ func (a *app) render(response http.ResponseWriter, statusCode int, message strin
 func (a *app) monitor(root context.Context) {
 	for {
 		cfg, _, ctx := a.settings.current()
-		if cfg.Username == "" {
-			a.settings.record(ctx, "请先保存账号和密码")
-		} else {
+		if cfg.Password != "" {
 			a.check(ctx, cfg)
 		}
 		timer := time.NewTimer(time.Duration(cfg.Interval) * time.Second)
