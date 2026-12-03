@@ -1,8 +1,24 @@
 services:
   xd-network:
-    extends:
-      file: compose.prebuilt.yaml
-      service: xd-network
     build: .
     image: xd-network:local
     pull_policy: build
+    command: ["-port", "${XD_NETWORK_PORT:-1124}"]
+    network_mode: host
+    extra_hosts:
+      - "w.xidian.edu.cn:10.255.44.33"
+    restart: unless-stopped
+    mem_limit: 16m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GOMAXPROCS: "1"
+      GOMEMLIMIT: 8MiB
+    volumes:
+      - ./data:/data
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
