@@ -11,12 +11,24 @@
 
 ## 快速开始
 
-在接入西电校园网的服务器上执行以下命令。
+在接入西电校园网的 Linux 服务器上部署。
+
+### 拉取预构建镜像
+
+将示例文件保存为 `compose.yaml`，然后在该文件所在目录执行下面的命令。 [Compose 示例](docker-compose.example.yml)
+
+```bash
+docker compose up -d --pull always
+```
+
+如果服务器无法访问 GitHub Container Registry，按示例中的注释将 `image` 替换为南京大学镜像地址。更新服务时再次执行同一条命令。
+
+### 从源代码构建
 
 ```bash
 git clone https://github.com/inwf/xd-network.git
 cd xd-network
-docker compose up -d --build
+docker compose -f docker-compose.yml up -d --build
 ```
 
 ## 设置
@@ -31,7 +43,7 @@ ssh -N -L 1124:127.0.0.1:1124 用户名@服务器地址
 
 ## 日志
 
-运行日志保存在 `data/`，保留最近七天。在项目目录查看当天日志。
+运行日志保存在 `data/`，保留最近七天。在 Compose 文件所在目录查看当天日志。
 
 ```bash
 tail -F "data/xd-network-$(TZ=Asia/Shanghai date +%F).log"

@@ -1,0 +1,25 @@
+services:
+  xd-network:
+    # 从 GitHub Container Registry 拉取镜像。
+    image: ghcr.io/inwf/xd-network:latest
+    # 国内网络可以用下面的南京大学镜像地址替换上面的 image。
+    # image: ghcr.nju.edu.cn/inwf/xd-network:latest
+    command: ["-port", "${XD_NETWORK_PORT:-1124}"]
+    network_mode: host
+    extra_hosts:
+      - "w.xidian.edu.cn:10.255.44.33"
+    restart: unless-stopped
+    mem_limit: 16m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GOMAXPROCS: "1"
+      GOMEMLIMIT: 8MiB
+    volumes:
+      - ./data:/data
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
