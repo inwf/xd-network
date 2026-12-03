@@ -1,7 +1,7 @@
 services:
   xd-network:
     extends:
-      file: docker-compose.example.yml
+      file: compose.prebuilt.yaml
       service: xd-network
     build: .
     image: xd-network:local
