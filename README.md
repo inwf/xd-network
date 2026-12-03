@@ -21,7 +21,7 @@
 docker compose up -d --pull always
 ```
 
-如果服务器无法访问 GitHub Container Registry，按示例中的注释将 `image` 替换为南京大学镜像地址。更新服务时再次执行同一条命令。
+如果服务器无法访问 GitHub Container Registry，按示例中的注释将 `image` 替换为毫秒镜像地址。更新服务时再次执行同一条命令。
 
 ### 从源代码构建
 
