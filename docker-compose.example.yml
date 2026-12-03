@@ -2,8 +2,8 @@ services:
   xd-network:
     # 从 GitHub Container Registry 拉取镜像。
     image: ghcr.io/inwf/xd-network:latest
-    # 国内网络可以用下面的南京大学镜像地址替换上面的 image。
-    # image: ghcr.nju.edu.cn/inwf/xd-network:latest
+    # 国内网络可以用下面的毫秒镜像地址替换上面的 image。
+    # image: ghcr.1ms.run/inwf/xd-network:latest
     command: ["-port", "${XD_NETWORK_PORT:-1124}"]
     network_mode: host
     extra_hosts:
