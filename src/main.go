@@ -255,9 +255,10 @@ func (a *app) check(configCtx context.Context, cfg config) {
 		}
 	}
 	portal := a.portal
+	preferIP := false
 	ip, err := portal.status(ctx)
 	defer func() {
-		if a.usingPortalIP && portal == a.portal && ctx.Err() == nil && !errors.Is(err, errPortalUnavailable) {
+		if a.usingPortalIP && !preferIP && portal == a.portal && ctx.Err() == nil && !errors.Is(err, errPortalUnavailable) {
 			a.usingPortalIP = false
 			a.writeLog("校园网认证域名恢复访问，改用域名 " + portalHost)
 		}
@@ -291,6 +292,7 @@ func (a *app) check(configCtx context.Context, cfg config) {
 		return
 	}
 	retry, reserved, err := store.reserveLogin(ctx, cfg.Username, time.Now())
+	preferIP = retry.preferIP
 	if err != nil {
 		update("校园网认证离线，无法保存登录退避状态", true)
 		return
@@ -300,30 +302,52 @@ func (a *app) check(configCtx context.Context, cfg config) {
 		return
 	}
 	update("校园网认证离线，正在重新登录", false)
-	args, err := portal.prepareLogin(ctx, cfg, ip)
-	if portal == a.portal && a.switchToPortalIP(ctx, err) {
+	if preferIP && portal == a.portal {
+		a.usePortalIP()
 		portal = a.ipPortal
 		ip, err = portal.status(ctx)
-		if err == nil && ip.IsValid() {
-			args, err = portal.prepareLogin(ctx, cfg, ip)
-		}
 	}
+	submitted := false
+	preferIP = false
 	if err == nil && ip.IsValid() {
-		err = portal.login(ctx, args)
-		if errors.Is(err, errPortalUnavailable) && ctx.Err() == nil {
-			if portal == a.portal && a.switchToPortalIP(ctx, err) {
-				portal = a.ipPortal
+		args, prepareErr := portal.prepareLogin(ctx, cfg, ip)
+		err = prepareErr
+		if portal == a.portal && a.switchToPortalIP(ctx, err) {
+			portal = a.ipPortal
+			ip, err = portal.status(ctx)
+			if err == nil && ip.IsValid() {
+				args, err = portal.prepareLogin(ctx, cfg, ip)
 			}
-			// 登录响应不确定时只查询状态。
-			if currentIP, statusErr := portal.status(ctx); statusErr == nil && !currentIP.IsValid() {
-				err = nil
-			} else if gatewayLockUntil(statusErr, time.Now()) != 0 {
-				err = statusErr
+		}
+		if err == nil && ip.IsValid() {
+			submitted, err = portal.login(ctx, args)
+			if errors.Is(err, errPortalUnavailable) && ctx.Err() == nil {
+				domainFailed := portal == a.portal
+				if domainFailed && a.switchToPortalIP(ctx, err) {
+					portal = a.ipPortal
+				}
+				// 登录响应不确定时只查询状态。
+				currentIP, statusErr := portal.status(ctx)
+				if statusErr == nil {
+					preferIP = domainFailed && portal == a.ipPortal && currentIP.IsValid()
+					if !currentIP.IsValid() {
+						err = nil
+					}
+				} else if gatewayLockUntil(statusErr, time.Now()) != 0 {
+					err = statusErr
+				}
 			}
 		}
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	if saveErr := store.finishLogin(saveCtx, cfg.Username, retry, time.Now(), err); saveErr != nil {
+	now := time.Now()
+	var saveErr error
+	if !submitted && ctx.Err() != nil {
+		saveErr = store.releaseLogin(saveCtx, cfg.Username, retry, now, err)
+	} else {
+		saveErr = store.finishLogin(saveCtx, cfg.Username, retry, now, err, preferIP)
+	}
+	if saveErr != nil {
 		log.Print("保存登录退避结果失败，", saveErr)
 	}
 	cancel()
@@ -344,11 +368,15 @@ func (a *app) switchToPortalIP(ctx context.Context, err error) bool {
 	if ctx.Err() != nil || !errors.Is(err, errPortalUnavailable) {
 		return false
 	}
+	a.usePortalIP()
+	return true
+}
+
+func (a *app) usePortalIP() {
 	if !a.usingPortalIP {
 		a.usingPortalIP = true
 		a.writeLog("校园网认证域名访问失败，改用网关 IP " + portalIP)
 	}
-	return true
 }
 
 func (a *app) update(ctx context.Context, message string, onlyOnChange bool) bool {

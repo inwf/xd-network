@@ -10,11 +10,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -147,18 +149,24 @@ func (p *portalClient) prepareLogin(ctx context.Context, cfg config, ip netip.Ad
 	}, nil
 }
 
-func (p *portalClient) login(ctx context.Context, args url.Values) error {
+func (p *portalClient) login(ctx context.Context, args url.Values) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
+	var mayHaveSubmitted atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) {
+			mayHaveSubmitted.Store(true)
+		},
+	})
 	reply, err := p.request(ctx, p.auth, "srun_portal", args)
 	if err != nil {
-		return fmt.Errorf("提交认证请求失败（%w）", err)
+		return mayHaveSubmitted.Load(), fmt.Errorf("提交认证请求失败（%w）", err)
 	}
 	if reply.Error != "ok" && reply.Success != "login_ok" && reply.Error != "ip_already_online_error" {
-		return rejection("网关拒绝登录", reply.Code)
+		return true, rejection("网关拒绝登录", reply.Code)
 	}
-	return nil
+	return true, nil
 }
 
 func (p *portalClient) request(ctx context.Context, client *http.Client, endpoint string, args url.Values) (gatewayReply, error) {

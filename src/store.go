@@ -71,9 +71,29 @@ func (s *configStore) initialize(ctx context.Context) (config, error) {
 			failures INTEGER NOT NULL DEFAULT 0,
 			retry_at INTEGER NOT NULL DEFAULT 0,
 			locked_until INTEGER NOT NULL DEFAULT 0,
-			pending INTEGER NOT NULL DEFAULT 0
+			pending INTEGER NOT NULL DEFAULT 0,
+			prefer_ip INTEGER NOT NULL DEFAULT 0
 		)`)
 	if err != nil {
+		return config{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return config{}, err
+	}
+	defer tx.Rollback()
+	var hasRoute bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM pragma_table_info('login_retry') WHERE name = 'prefer_ip')
+	`).Scan(&hasRoute); err != nil {
+		return config{}, err
+	}
+	if !hasRoute {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE login_retry ADD COLUMN prefer_ip INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return config{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return config{}, err
 	}
 	var stored config
