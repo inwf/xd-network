@@ -50,14 +50,14 @@ func listenForTerminalLogin(dataDir *os.File) (net.Listener, error) {
 	return net.Listen("unix", path)
 }
 
-func readTerminalCredentials() (string, string, error) {
+func readTerminalSettings() (config, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		return "", "", errors.New("请在交互式终端运行登录命令，例如使用 docker exec -it")
+		return config{}, errors.New("请在交互式终端运行登录命令，例如使用 docker exec -it")
 	}
 	state, err := term.MakeRaw(fd)
 	if err != nil {
-		return "", "", err
+		return config{}, err
 	}
 	defer term.Restore(fd, state)
 
@@ -67,24 +67,44 @@ func readTerminalCredentials() (string, string, error) {
 	}{os.Stdin, os.Stdout}, "校园网账号：")
 	username, err := terminal.ReadLine()
 	if err != nil {
-		return "", "", err
+		return config{}, err
 	}
 	password, err := terminal.ReadPassword("校园网密码：")
-	username = strings.TrimSpace(username)
-	return username, password, err
+	if err != nil {
+		return config{}, err
+	}
+	cfg := config{Username: strings.TrimSpace(username), Password: password, Interval: defaultInterval}
+	if message := cfg.validate(); message != "" {
+		return config{}, errors.New(message)
+	}
+
+	if _, err := fmt.Fprintln(terminal, "1. 校园网\n2. 中国电信\n3. 中国联通\n4. 中国移动"); err != nil {
+		return config{}, err
+	}
+	terminal.SetPrompt("请选择运营商（1–4）：")
+	carriers := map[string]string{"1": "", "2": "@dx", "3": "@lt", "4": "@yd"}
+	for {
+		choice, err := terminal.ReadLine()
+		if err != nil {
+			return config{}, err
+		}
+		if carrier, ok := carriers[strings.TrimSpace(choice)]; ok {
+			cfg.Carrier = carrier
+			return cfg, nil
+		}
+		if _, err := fmt.Fprintln(terminal, "请输入 1 至 4。"); err != nil {
+			return config{}, err
+		}
+	}
 }
 
 func loginFromTerminal(dataDir string) error {
-	username, password, err := readTerminalCredentials()
+	cfg, err := readTerminalSettings()
 	if errors.Is(err, io.EOF) {
 		return errors.New("已取消输入")
 	}
 	if err != nil {
 		return err
-	}
-	cfg := config{Username: username, Password: password, Interval: defaultInterval}
-	if message := cfg.validate(); message != "" {
-		return errors.New(message)
 	}
 
 	path := filepath.Join(dataDir, loginSocket)
@@ -105,6 +125,7 @@ func loginFromTerminal(dataDir string) error {
 	response, err := client.PostForm("http://127.0.0.1:1124/settings", url.Values{
 		"username":  {cfg.Username},
 		"password":  {cfg.Password},
+		"carrier":   {cfg.Carrier},
 		"interval":  {strconv.Itoa(cfg.Interval)},
 		"check_now": {"1"},
 	})
