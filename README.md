@@ -60,7 +60,7 @@ docker exec 容器名称 /xd-network info
 docker exec 容器名称 /xd-network set-interval 120
 ```
 
-`info` 显示当前校园网账号和检测间隔。`set-interval` 接受 5 至 86400 之间的整数，单位为秒。修改后立即生效，重启后继续使用。暂停检测时段在网页设置。
+`info` 显示当前校园网账号、运营商和检测间隔。`set-interval` 接受 5 至 86400 之间的整数，单位为秒。修改后立即生效，重启后继续使用。暂停检测时段在网页设置。
 
 ### 通过网页设置
 

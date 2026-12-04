@@ -17,6 +17,7 @@ const terminalURL = "http://127.0.0.1:1124"
 
 type terminalSettings struct {
 	Username string `json:"username"`
+	Carrier  string `json:"carrier"`
 	Interval int    `json:"interval"`
 }
 
@@ -77,10 +78,11 @@ func showTerminalInfo(client *http.Client) error {
 		return fmt.Errorf("无法读取服务返回的设置：%w", err)
 	}
 	username := cfg.Username
+	carrier := cfg.Carrier
 	if username == "" {
-		username = "未设置"
+		username, carrier = "未设置", "未设置"
 	}
-	fmt.Printf("校园网账号：%s\n检测间隔：%d 秒\n", username, cfg.Interval)
+	fmt.Printf("校园网账号：%s\n运营商：%s\n检测间隔：%d 秒\n", username, carrier, cfg.Interval)
 	return nil
 }
 
@@ -112,7 +114,11 @@ func terminalOnly(handler http.HandlerFunc) http.HandlerFunc {
 func (a *app) getTerminalSettings(response http.ResponseWriter, _ *http.Request) {
 	cfg, _, _ := a.settings.current()
 	response.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(response).Encode(terminalSettings{Username: cfg.Username, Interval: cfg.Interval})
+	json.NewEncoder(response).Encode(terminalSettings{
+		Username: cfg.Username,
+		Carrier:  carrierNames[cfg.Carrier],
+		Interval: cfg.Interval,
+	})
 }
 
 func (a *app) setTerminalInterval(response http.ResponseWriter, request *http.Request) {

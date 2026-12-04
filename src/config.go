@@ -15,6 +15,13 @@ const (
 	invalidIntervalMessage = "检测间隔须为 5 至 86400 秒之间的整数。"
 )
 
+var carrierNames = map[string]string{
+	"":    "校园网",
+	"@dx": "中国电信",
+	"@lt": "中国联通",
+	"@yd": "中国移动",
+}
+
 func validDetectionInterval(interval int) bool {
 	return interval >= 5 && interval <= 86400
 }
@@ -42,9 +49,7 @@ func (c config) validate() string {
 	if c.Password == "" || len(c.Password) > 512 {
 		return "请输入有效的校园网密码。"
 	}
-	switch c.Carrier {
-	case "", "@dx", "@lt", "@yd":
-	default:
+	if _, ok := carrierNames[c.Carrier]; !ok {
 		return "请选择有效的运营商。"
 	}
 	if !validDetectionInterval(c.Interval) {
