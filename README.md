@@ -56,12 +56,11 @@ docker exec -it 容器名称 /xd-network login
 ### 通过 SSH 终端查看账号和修改检测间隔
 
 ```bash
-docker exec 容器名称 /xd-network account
-docker exec 容器名称 /xd-network interval
+docker exec 容器名称 /xd-network settings
 docker exec 容器名称 /xd-network set-interval 120
 ```
 
-`account` 显示当前校园网账号。`interval` 显示当前检测间隔。`set-interval` 接受 5 至 86400 之间的整数，单位为秒。修改后立即生效，重启后继续使用。暂停检测时段在网页设置。
+`settings` 显示当前校园网账号和检测间隔。`set-interval` 接受 5 至 86400 之间的整数，单位为秒。修改后立即生效，重启后继续使用。暂停检测时段在网页设置。
 
 ### 通过网页设置
 
