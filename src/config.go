@@ -14,6 +14,7 @@ type config struct {
 	Password string
 	Carrier  string
 	Interval int
+	Schedule detectionSchedule
 }
 
 func (c config) validate() string {
@@ -30,6 +31,9 @@ func (c config) validate() string {
 	}
 	if c.Interval < 5 || c.Interval > 86400 {
 		return "检测间隔须为 5 至 86400 秒之间的整数。"
+	}
+	if !c.Schedule.valid() {
+		return "请填写不同的暂停开始和结束时间，或留空两项。"
 	}
 	return ""
 }
@@ -100,6 +104,7 @@ func (s *settings) save(ctx context.Context, form url.Values) (string, error) {
 		Password: form.Get("password"),
 		Carrier:  form.Get("carrier"),
 		Interval: interval,
+		Schedule: detectionSchedule{Start: form.Get("pause_start"), End: form.Get("pause_end")},
 	}
 	if cfg.Password == "" && cfg.Username == s.config.Username && cfg.Carrier == s.config.Carrier {
 		cfg.Password = s.config.Password

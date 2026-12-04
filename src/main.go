@@ -32,6 +32,8 @@ type pageData struct {
 	PasswordSet bool
 	Status      string
 	CheckedAt   string
+	Schedule    detectionSchedule
+	RetryAt     string
 	Message     string
 	Error       bool
 }
@@ -85,7 +87,7 @@ func main() {
 		if r.URL.Query().Get("saved") == "1" {
 			message = "设置已保存。"
 		}
-		service.render(w, http.StatusOK, message)
+		service.render(w, r.Context(), http.StatusOK, message)
 	})
 	handler.HandleFunc("POST /settings", service.save)
 	handler.Handle("GET /assets/{file}", http.FileServer(http.FS(pageAssets)))
@@ -110,7 +112,11 @@ func main() {
 	if err := logs.append("服务启动，设置页面监听 http://" + address); err != nil {
 		log.Fatal(err)
 	}
-	go service.monitor(root)
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		service.monitor(root)
+	}()
 	go service.maintenance(root)
 	closed := make(chan struct{})
 	go func() {
@@ -126,6 +132,7 @@ func main() {
 		log.Fatal(err)
 	}
 	<-closed
+	<-monitorDone
 }
 
 func (a *app) save(response http.ResponseWriter, request *http.Request) {
@@ -147,18 +154,35 @@ func (a *app) save(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if message != "" {
-		a.render(response, http.StatusBadRequest, message)
+		a.render(response, request.Context(), http.StatusBadRequest, message)
 		return
 	}
 	http.Redirect(response, request, "/?saved=1", http.StatusSeeOther)
 }
 
-func (a *app) render(response http.ResponseWriter, statusCode int, message string) {
+func (a *app) render(response http.ResponseWriter, ctx context.Context, statusCode int, message string) {
 	cfg, status, _ := a.settings.current()
 	data := pageData{
 		Username: cfg.Username, Carrier: cfg.Carrier, Interval: cfg.Interval,
 		PasswordSet: cfg.Password != "", Status: status.Message, Message: message,
-		Error: statusCode >= 400,
+		Schedule: cfg.Schedule, Error: statusCode >= 400,
+	}
+	if data.PasswordSet {
+		now := time.Now()
+		if _, end, paused := cfg.Schedule.window(now); paused {
+			data.Status = "检测暂停至 " + end.Format(dateTimeLayout)
+		}
+		retry, err := a.settings.store.loginRetry(ctx, cfg.Username)
+		if err != nil {
+			http.Error(response, "无法读取登录退避状态", http.StatusInternalServerError)
+			return
+		}
+		if until := retry.blockedUntil(now); !until.IsZero() {
+			if _, end, paused := cfg.Schedule.window(until); paused {
+				until = end
+			}
+			data.RetryAt = until.In(beijing).Format(dateTimeLayout + ":05")
+		}
 	}
 	if !status.At.IsZero() {
 		data.CheckedAt = status.At.In(beijing).Format("2006-01-02 15:04:05")
@@ -176,10 +200,19 @@ func (a *app) render(response http.ResponseWriter, statusCode int, message strin
 func (a *app) monitor(root context.Context) {
 	for {
 		cfg, _, ctx := a.settings.current()
+		wait := time.Duration(cfg.Interval) * time.Second
 		if cfg.Password != "" {
-			a.check(ctx, cfg)
+			start, end, paused := cfg.Schedule.window(time.Now())
+			if paused {
+				wait = time.Until(end)
+			} else {
+				a.check(ctx, cfg)
+				if !start.IsZero() {
+					wait = min(wait, time.Until(start))
+				}
+			}
 		}
-		timer := time.NewTimer(time.Duration(cfg.Interval) * time.Second)
+		timer := time.NewTimer(wait)
 		select {
 		case <-root.Done():
 			timer.Stop()
@@ -191,10 +224,35 @@ func (a *app) monitor(root context.Context) {
 	}
 }
 
-func (a *app) check(ctx context.Context, cfg config) {
-	if a.portal.online(ctx) {
-		a.update(ctx, "公网连接正常", true)
+func (a *app) check(configCtx context.Context, cfg config) {
+	start, _, paused := cfg.Schedule.window(time.Now())
+	if paused || configCtx.Err() != nil {
 		return
+	}
+	ctx := configCtx
+	if !start.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(configCtx, start)
+		defer cancel()
+	}
+	update := func(message string, onlyOnChange bool) bool {
+		return ctx.Err() == nil && a.update(configCtx, message, onlyOnChange)
+	}
+
+	store := a.settings.store
+	publicOnline := a.portal.online(ctx)
+	if publicOnline {
+		update("公网连接正常", true)
+		retry, err := store.loginRetry(ctx, cfg.Username)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Print("读取登录退避状态失败，", err)
+			}
+			return
+		}
+		if retry.failures == 0 {
+			return
+		}
 	}
 	portal := a.portal
 	ip, err := portal.status(ctx)
@@ -208,35 +266,76 @@ func (a *app) check(ctx context.Context, cfg config) {
 		portal = a.ipPortal
 		ip, err = portal.status(ctx)
 	}
+	if until := gatewayLockUntil(err, time.Now()); until != 0 {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		saveErr := store.recordGatewayLock(saveCtx, cfg.Username, until)
+		cancel()
+		if saveErr != nil {
+			log.Print("保存登录限制失败，", saveErr)
+		}
+	}
+	if err == nil && !ip.IsValid() {
+		if clearErr := store.clearLoginRetry(ctx, cfg.Username, time.Now()); clearErr != nil && ctx.Err() == nil {
+			log.Print("清除登录退避失败，", clearErr)
+		}
+	}
+	if publicOnline {
+		return
+	}
 	if err != nil {
-		a.update(ctx, "无法确认校园网认证状态，"+err.Error(), true)
+		update("无法确认校园网认证状态，"+err.Error(), true)
 		return
 	}
 	if !ip.IsValid() {
-		a.update(ctx, "公网检测失败，校园网认证仍在线", true)
+		update("公网检测失败，校园网认证仍在线", true)
 		return
 	}
-	if !a.update(ctx, "校园网认证离线，正在重新登录", false) {
+	retry, reserved, err := store.reserveLogin(ctx, cfg.Username, time.Now())
+	if err != nil {
+		update("校园网认证离线，无法保存登录退避状态", true)
 		return
 	}
-	err = portal.login(ctx, cfg, ip)
+	if !reserved {
+		update("校园网认证离线，等待下次登录", true)
+		return
+	}
+	update("校园网认证离线，正在重新登录", false)
+	args, err := portal.prepareLogin(ctx, cfg, ip)
 	if portal == a.portal && a.switchToPortalIP(ctx, err) {
 		portal = a.ipPortal
-		// 认证请求超时后重新查询状态，避免重复提交已经成功的请求。
 		ip, err = portal.status(ctx)
 		if err == nil && ip.IsValid() {
-			err = portal.login(ctx, cfg, ip)
+			args, err = portal.prepareLogin(ctx, cfg, ip)
 		}
 	}
+	if err == nil && ip.IsValid() {
+		err = portal.login(ctx, args)
+		if errors.Is(err, errPortalUnavailable) && ctx.Err() == nil {
+			if portal == a.portal && a.switchToPortalIP(ctx, err) {
+				portal = a.ipPortal
+			}
+			// 登录响应不确定时只查询状态。
+			if currentIP, statusErr := portal.status(ctx); statusErr == nil && !currentIP.IsValid() {
+				err = nil
+			} else if gatewayLockUntil(statusErr, time.Now()) != 0 {
+				err = statusErr
+			}
+		}
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	if saveErr := store.finishLogin(saveCtx, cfg.Username, retry, time.Now(), err); saveErr != nil {
+		log.Print("保存登录退避结果失败，", saveErr)
+	}
+	cancel()
 	if err != nil {
-		a.update(ctx, "重新登录失败，"+err.Error(), false)
+		update("重新登录失败，"+err.Error(), false)
 		return
 	}
 	if !a.portal.online(ctx) {
-		a.update(ctx, "校园网认证在线，公网检测尚未通过", false)
+		update("校园网认证在线，公网检测尚未通过", false)
 		return
 	}
-	if a.update(ctx, "公网连接正常", false) {
+	if update("公网连接正常", false) {
 		a.writeLog("重新登录成功，公网连接已恢复")
 	}
 }
