@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,10 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -98,7 +95,7 @@ func readTerminalSettings() (config, error) {
 	}
 }
 
-func loginFromTerminal(dataDir string) error {
+func loginFromTerminal(client *http.Client) error {
 	cfg, err := readTerminalSettings()
 	if errors.Is(err, io.EOF) {
 		return errors.New("已取消输入")
@@ -107,22 +104,7 @@ func loginFromTerminal(dataDir string) error {
 		return err
 	}
 
-	path := filepath.Join(dataDir, loginSocket)
-	dialer := &net.Dialer{}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", path)
-		},
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   6 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	response, err := client.PostForm("http://127.0.0.1:1124/settings", url.Values{
+	response, err := client.PostForm(terminalURL+"/settings", url.Values{
 		"username":  {cfg.Username},
 		"password":  {cfg.Password},
 		"carrier":   {cfg.Carrier},
