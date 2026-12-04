@@ -181,6 +181,14 @@ func (s *configStore) save(ctx context.Context, cfg config) error {
 	return tx.Commit()
 }
 
+func (s *configStore) setInterval(ctx context.Context, interval int) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO settings (id, username, password_ciphertext, carrier, interval_seconds)
+		VALUES (1, '', X'', '', ?)
+		ON CONFLICT(id) DO UPDATE SET interval_seconds = excluded.interval_seconds`, interval)
+	return err
+}
+
 func openCipher(path string, createIfMissing bool) (cipher.AEAD, error) {
 	key, err := readKey(path)
 	if createIfMissing && errors.Is(err, os.ErrNotExist) {

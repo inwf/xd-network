@@ -47,18 +47,21 @@ type app struct {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "login" {
-		if len(os.Args) != 2 {
-			log.Fatal("用法：/xd-network login")
-		}
-		if err := loginFromTerminal("/data"); err != nil {
+	port := flag.Int("port", 1124, "Web 页面端口")
+	dataDir := flag.String("data", "./data", "数据目录")
+	flag.Parse()
+	if flag.NArg() > 0 {
+		terminalDataDir := "/data"
+		flag.Visit(func(option *flag.Flag) {
+			if option.Name == "data" {
+				terminalDataDir = *dataDir
+			}
+		})
+		if err := runTerminalCommand(terminalDataDir, flag.Args()); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
-	port := flag.Int("port", 1124, "Web 页面端口")
-	dataDir := flag.String("data", "./data", "数据目录")
-	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		log.Fatal("Web 页面端口须在 1 至 65535 之间")
 	}
@@ -110,6 +113,8 @@ func main() {
 		service.render(w, r.Context(), http.StatusOK, message)
 	})
 	handler.HandleFunc("POST /settings", service.save)
+	handler.HandleFunc("GET /terminal/settings", terminalOnly(service.getTerminalSettings))
+	handler.HandleFunc("POST /terminal/interval", terminalOnly(service.setTerminalInterval))
 	handler.Handle("GET /assets/{file}", http.FileServer(http.FS(pageAssets)))
 	server := &http.Server{
 		ReadHeaderTimeout: 3 * time.Second,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -9,7 +10,22 @@ import (
 	"time"
 )
 
-const defaultInterval = 60
+const (
+	defaultInterval        = 60
+	invalidIntervalMessage = "检测间隔须为 5 至 86400 秒之间的整数。"
+)
+
+func validDetectionInterval(interval int) bool {
+	return interval >= 5 && interval <= 86400
+}
+
+func parseDetectionInterval(value string) (int, error) {
+	interval, err := strconv.Atoi(value)
+	if err != nil || !validDetectionInterval(interval) {
+		return 0, errors.New(invalidIntervalMessage)
+	}
+	return interval, nil
+}
 
 type config struct {
 	Username string
@@ -31,8 +47,8 @@ func (c config) validate() string {
 	default:
 		return "请选择有效的运营商。"
 	}
-	if c.Interval < 5 || c.Interval > 86400 {
-		return "检测间隔须为 5 至 86400 秒之间的整数。"
+	if !validDetectionInterval(c.Interval) {
+		return invalidIntervalMessage
 	}
 	if !c.Schedule.valid() {
 		return "请填写不同的暂停开始和结束时间，或留空两项。"
@@ -99,7 +115,7 @@ func (s *settings) save(ctx context.Context, form url.Values) (string, error) {
 	defer s.mu.Unlock()
 	interval, err := strconv.Atoi(form.Get("interval"))
 	if err != nil {
-		return "检测间隔须为 5 至 86400 秒之间的整数。", nil
+		return invalidIntervalMessage, nil
 	}
 	cfg := config{
 		Username: strings.TrimSpace(form.Get("username")),
@@ -121,9 +137,29 @@ func (s *settings) save(ctx context.Context, form url.Values) (string, error) {
 	} else if form.Get("check_now") != "1" {
 		return "", nil
 	}
+	s.activateConfig(cfg)
+	s.status = checkStatus{Message: "等待检测"}
+	return "", nil
+}
+
+func (s *settings) setInterval(ctx context.Context, interval int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if interval == s.config.Interval {
+		return nil
+	}
+	if err := s.store.setInterval(ctx, interval); err != nil {
+		return err
+	}
+	cfg := s.config
+	cfg.Interval = interval
+	s.activateConfig(cfg)
+	return nil
+}
+
+// 调用方持有 mu，取消旧配置的检测并通知检测循环读取新配置。
+func (s *settings) activateConfig(cfg config) {
 	s.cancel()
 	s.config = cfg
-	s.status = checkStatus{Message: "等待检测"}
 	s.ctx, s.cancel = context.WithCancel(s.root)
-	return "", nil
 }
