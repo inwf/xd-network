@@ -47,6 +47,15 @@ type app struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "login" {
+		if len(os.Args) != 2 {
+			log.Fatal("用法：/xd-network login")
+		}
+		if err := loginFromTerminal("/data"); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	port := flag.Int("port", 1124, "Web 页面端口")
 	dataDir := flag.String("data", "./data", "数据目录")
 	flag.Parse()
@@ -59,6 +68,11 @@ func main() {
 	if err := os.Chmod(*dataDir, 0700); err != nil {
 		log.Fatal(err)
 	}
+	dataDirLock, err := lockDataDir(*dataDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer dataDirLock.Close()
 	logs := dailyLogs(*dataDir)
 	if err := logs.prune(time.Now()); err != nil {
 		log.Fatal(err)
@@ -81,6 +95,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer listener.Close()
+	loginListener, err := listenForTerminalLogin(dataDirLock)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer loginListener.Close()
 	handler := http.NewServeMux()
 	handler.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		message := ""
@@ -126,6 +146,11 @@ func main() {
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
 			log.Print(err)
+		}
+	}()
+	go func() {
+		if err := server.Serve(loginListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
 		}
 	}()
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {

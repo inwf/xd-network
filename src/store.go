@@ -119,7 +119,7 @@ func (s *configStore) initialize(ctx context.Context) (config, error) {
 		return config{}, err
 	}
 	if empty {
-		return config{Interval: 60}, nil
+		return config{Interval: defaultInterval}, nil
 	}
 	if len(encrypted) == 0 {
 		return stored, nil

@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+const defaultInterval = 60
+
 type config struct {
 	Username string
 	Password string
@@ -112,11 +114,12 @@ func (s *settings) save(ctx context.Context, form url.Values) (string, error) {
 	if message := cfg.validate(); message != "" {
 		return message, nil
 	}
-	if cfg == s.config {
+	if cfg != s.config {
+		if err := s.store.save(ctx, cfg); err != nil {
+			return "", err
+		}
+	} else if form.Get("check_now") != "1" {
 		return "", nil
-	}
-	if err := s.store.save(ctx, cfg); err != nil {
-		return "", err
 	}
 	s.cancel()
 	s.config = cfg
