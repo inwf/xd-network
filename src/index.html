@@ -81,6 +81,20 @@
             <label for="interval">检测间隔（秒）</label>
             <input id="interval" name="interval" type="number" min="5" max="86400" value="{{.Interval}}" required>
           </div>
+          <fieldset class="pause-fields" aria-describedby="pause-note">
+            <legend>每日暂停检测</legend>
+            <p id="pause-note">北京时间，支持跨午夜。留空两项可全天检测。</p>
+            <div class="fields">
+              <div>
+                <label for="pause-start">开始时间</label>
+                <input id="pause-start" name="pause_start" type="time" value="{{.Schedule.Start}}">
+              </div>
+              <div>
+                <label for="pause-end">结束时间</label>
+                <input id="pause-end" name="pause_end" type="time" value="{{.Schedule.End}}">
+              </div>
+            </div>
+          </fieldset>
         </div>
         <div class="form-actions">
           <button class="save" type="submit">
@@ -92,6 +106,7 @@
       </form>
       <section class="connection" aria-label="运行状态">
         <p class="status-message">{{.Status}}</p>
+        {{if .RetryAt}}<p class="last-check">下次允许登录 {{.RetryAt}}</p>{{end}}
         {{if .CheckedAt}}<p class="last-check">最近检测 {{.CheckedAt}}</p>{{end}}
       </section>
     </section>

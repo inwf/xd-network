@@ -37,7 +37,7 @@ func openConfigStore(ctx context.Context, dataDir string) (*configStore, config,
 	if err := errors.Join(chmodErr, closeErr); err != nil {
 		return nil, config{}, err
 	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "_busy_timeout=5000"}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "_busy_timeout=5000&_txlock=immediate"}
 	db, err := sql.Open("sqlite3", uri.String())
 	if err != nil {
 		return nil, config{}, err
@@ -60,18 +60,56 @@ func (s *configStore) initialize(ctx context.Context) (config, error) {
 			password_ciphertext BLOB NOT NULL,
 			carrier TEXT NOT NULL,
 			interval_seconds INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS detection_schedule (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			start TEXT NOT NULL,
+			end TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS login_retry (
+			username TEXT PRIMARY KEY,
+			failures INTEGER NOT NULL DEFAULT 0,
+			retry_at INTEGER NOT NULL DEFAULT 0,
+			locked_until INTEGER NOT NULL DEFAULT 0,
+			pending INTEGER NOT NULL DEFAULT 0,
+			prefer_ip INTEGER NOT NULL DEFAULT 0
 		)`)
 	if err != nil {
+		return config{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return config{}, err
+	}
+	defer tx.Rollback()
+	var hasRoute bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM pragma_table_info('login_retry') WHERE name = 'prefer_ip')
+	`).Scan(&hasRoute); err != nil {
+		return config{}, err
+	}
+	if !hasRoute {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE login_retry ADD COLUMN prefer_ip INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return config{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return config{}, err
 	}
 	var stored config
 	var encrypted []byte
 	err = s.db.QueryRowContext(ctx, `
-		SELECT username, password_ciphertext, carrier, interval_seconds
-		FROM settings WHERE id = 1`).Scan(&stored.Username, &encrypted, &stored.Carrier, &stored.Interval)
+		SELECT username, password_ciphertext, carrier, interval_seconds,
+			COALESCE(detection_schedule.start, ''), COALESCE(detection_schedule.end, '')
+		FROM settings LEFT JOIN detection_schedule ON detection_schedule.id = settings.id
+		WHERE settings.id = 1`).Scan(&stored.Username, &encrypted, &stored.Carrier, &stored.Interval,
+		&stored.Schedule.Start, &stored.Schedule.End)
 	empty := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !empty {
 		return config{}, err
+	}
+	if !stored.Schedule.valid() {
+		return config{}, errors.New("SQLite 中的暂停检测时段无效")
 	}
 	s.cipher, err = openCipher(s.keyPath, empty)
 	if !empty && errors.Is(err, os.ErrNotExist) {
@@ -118,14 +156,29 @@ func (s *configStore) save(ctx context.Context, cfg config) error {
 		return err
 	}
 	sealed := s.cipher.Seal(nonce, nonce, []byte(cfg.Password), nil)
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO settings (id, username, password_ciphertext, carrier, interval_seconds)
 		VALUES (1, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET username = excluded.username,
 		password_ciphertext = excluded.password_ciphertext,
 		carrier = excluded.carrier, interval_seconds = excluded.interval_seconds`,
 		cfg.Username, sealed, cfg.Carrier, cfg.Interval)
-	return err
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO detection_schedule (id, start, end) VALUES (1, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET start = excluded.start, end = excluded.end`,
+		cfg.Schedule.Start, cfg.Schedule.End)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func openCipher(path string, createIfMissing bool) (cipher.AEAD, error) {

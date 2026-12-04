@@ -10,10 +10,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,35 +35,53 @@ var errPortalUnavailable = errors.New("无法访问校园网网关")
 type portalClient struct {
 	baseURL string
 	http    *http.Client
+	auth    *http.Client
 }
 
 type gatewayReply struct {
 	Error     string          `json:"error"`
+	Message   string          `json:"error_msg"`
 	Code      json.RawMessage `json:"ecode"`
 	Success   string          `json:"suc_msg"`
 	ClientIP  string          `json:"client_ip"`
 	Challenge string          `json:"challenge"`
 }
 
+type gatewayRateLimit struct {
+	until time.Time
+}
+
+func (*gatewayRateLimit) Error() string {
+	return "校园网网关限制登录频率或暂时锁定账号"
+}
+
 func newPortalClient(baseURL, serverName string) *portalClient {
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", address)
+		},
+		TLSClientConfig:        &tls.Config{ServerName: serverName},
+		MaxIdleConns:           2,
+		IdleConnTimeout:        30 * time.Second,
+		MaxResponseHeaderBytes: 32 << 10,
+	}
+	client := &http.Client{
+		Timeout:   6 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	authTransport := transport.Clone()
+	// 登录使用 GET 接口，每次建立独立连接，避免 Transport 在复用连接上自动重试。
+	authTransport.DisableKeepAlives = true
+	authClient := *client
+	authClient.Transport = authTransport
 	return &portalClient{
 		baseURL: baseURL,
-		http: &http.Client{
-			Timeout: 6 * time.Second,
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-					return dialer.DialContext(ctx, "tcp4", address)
-				},
-				TLSClientConfig:        &tls.Config{ServerName: serverName},
-				MaxIdleConns:           2,
-				IdleConnTimeout:        30 * time.Second,
-				MaxResponseHeaderBytes: 32 << 10,
-			},
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		http:    client,
+		auth:    &authClient,
 	}
 }
 
@@ -78,7 +99,7 @@ func (p *portalClient) online(ctx context.Context) bool {
 }
 
 func (p *portalClient) status(ctx context.Context) (netip.Addr, error) {
-	reply, err := p.request(ctx, "rad_user_info", url.Values{})
+	reply, err := p.request(ctx, p.http, "rad_user_info", url.Values{})
 	if err != nil {
 		return netip.Addr{}, err
 	}
@@ -96,23 +117,23 @@ func (p *portalClient) status(ctx context.Context) (netip.Addr, error) {
 	}
 }
 
-func (p *portalClient) login(ctx context.Context, cfg config, ip netip.Addr) error {
+func (p *portalClient) prepareLogin(ctx context.Context, cfg config, ip netip.Addr) (url.Values, error) {
 	username := cfg.Username + cfg.Carrier
-	challenge, err := p.request(ctx, "get_challenge", url.Values{
+	challenge, err := p.request(ctx, p.http, "get_challenge", url.Values{
 		"username": {username},
 		"ip":       {ip.String()},
 	})
 	if err != nil {
-		return fmt.Errorf("获取认证令牌失败（%w）", err)
+		return nil, fmt.Errorf("获取认证令牌失败（%w）", err)
 	}
 	if challenge.Error != "ok" || challenge.Challenge == "" {
-		return rejection("网关未返回认证令牌", challenge.Code)
+		return nil, rejection("网关未返回认证令牌", challenge.Code)
 	}
 	proof, err := credentialsForPortal(username, cfg.Password, ip.String(), challenge.Challenge)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	reply, err := p.request(ctx, "srun_portal", url.Values{
+	return url.Values{
 		"action":       {"login"},
 		"username":     {username},
 		"password":     {"{MD5}" + proof.password},
@@ -125,29 +146,47 @@ func (p *portalClient) login(ctx context.Context, cfg config, ip netip.Addr) err
 		"os":           {"Linux"},
 		"name":         {"Linux"},
 		"double_stack": {"0"},
-	})
-	if err != nil {
-		return fmt.Errorf("提交认证请求失败（%w）", err)
-	}
-	if reply.Error != "ok" && reply.Success != "login_ok" && reply.Error != "ip_already_online_error" {
-		return rejection("网关拒绝登录", reply.Code)
-	}
-	return nil
+	}, nil
 }
 
-func (p *portalClient) request(ctx context.Context, endpoint string, args url.Values) (gatewayReply, error) {
+func (p *portalClient) login(ctx context.Context, args url.Values) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	var mayHaveSubmitted atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) {
+			mayHaveSubmitted.Store(true)
+		},
+	})
+	reply, err := p.request(ctx, p.auth, "srun_portal", args)
+	if err != nil {
+		return mayHaveSubmitted.Load(), fmt.Errorf("提交认证请求失败（%w）", err)
+	}
+	if reply.Error != "ok" && reply.Success != "login_ok" && reply.Error != "ip_already_online_error" {
+		return true, rejection("网关拒绝登录", reply.Code)
+	}
+	return true, nil
+}
+
+func (p *portalClient) request(ctx context.Context, client *http.Client, endpoint string, args url.Values) (gatewayReply, error) {
 	args.Set("callback", callback)
 	args.Set("_", strconv.FormatInt(time.Now().UnixMilli(), 10))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/cgi-bin/"+endpoint+"?"+args.Encode(), nil)
 	if err != nil {
 		panic(err)
 	}
-	resp, err := p.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		// HTTP 错误可能包含查询参数，因此使用固定消息。
 		return gatewayReply{}, errPortalUnavailable
 	}
 	defer resp.Body.Close()
+	retryAfter := resp.Header.Get("Retry-After")
+	if resp.StatusCode == http.StatusTooManyRequests ||
+		(resp.StatusCode == http.StatusServiceUnavailable && retryAfter != "") {
+		return gatewayReply{}, &gatewayRateLimit{until: retryAfterTime(retryAfter, time.Now())}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return gatewayReply{}, fmt.Errorf("%w，网关返回 HTTP %d", errPortalUnavailable, resp.StatusCode)
 	}
@@ -166,7 +205,28 @@ func (p *portalClient) request(ctx context.Context, endpoint string, args url.Va
 	if !ok || json.Unmarshal(content, &reply) != nil || reply.Error == "" {
 		return gatewayReply{}, fmt.Errorf("%w，网关响应格式错误", errPortalUnavailable)
 	}
+	if reply.rateLimited() {
+		return gatewayReply{}, &gatewayRateLimit{until: retryAfterTime(retryAfter, time.Now())}
+	}
 	return reply, nil
+}
+
+func (r gatewayReply) rateLimited() bool {
+	// 深澜网关使用 ecode 或 error_msg 返回认证限制。
+	switch string(bytes.Trim(r.Code, `"`)) {
+	case "E2532", "E2533", "E2534":
+		return true
+	}
+	return r.Error == "SpeedLimitError" || r.Message == "SpeedLimitError"
+}
+
+func retryAfterTime(value string, now time.Time) time.Time {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		return now.Add(time.Duration(seconds) * time.Second)
+	}
+	until, _ := http.ParseTime(value)
+	return until
 }
 
 func rejection(message string, rawCode json.RawMessage) error {
