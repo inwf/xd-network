@@ -41,14 +41,14 @@ func runTerminalCommand(dataDir string, args []string) error {
 	defer client.CloseIdleConnections()
 	command := args[0]
 	switch command {
-	case "login", "settings":
+	case "login", "info":
 		if len(args) != 1 {
 			return fmt.Errorf("用法：/xd-network %s", command)
 		}
 		if command == "login" {
 			return loginFromTerminal(client)
 		}
-		return showTerminalSettings(client)
+		return showTerminalInfo(client)
 	case "set-interval":
 		if len(args) != 2 {
 			return errors.New("用法：/xd-network set-interval 秒数")
@@ -59,11 +59,11 @@ func runTerminalCommand(dataDir string, args []string) error {
 		}
 		return saveTerminalInterval(client, interval)
 	default:
-		return fmt.Errorf("未知命令 %q。可用命令为 login、settings 和 set-interval。", command)
+		return fmt.Errorf("未知命令 %q。可用命令为 login、info 和 set-interval。", command)
 	}
 }
 
-func showTerminalSettings(client *http.Client) error {
+func showTerminalInfo(client *http.Client) error {
 	response, err := client.Get(terminalURL + "/terminal/settings")
 	if err != nil {
 		return fmt.Errorf("无法连接正在运行的服务：%w", err)
