@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"flag"
+	"fmt"
 	"html/template"
 	"log"
 	"net"
@@ -229,6 +230,7 @@ func (a *app) render(response http.ResponseWriter, ctx context.Context, statusCo
 
 func (a *app) monitor(root context.Context) {
 	var pauseUntil time.Time
+	var failedChecks int
 	for {
 		cfg, _, ctx := a.settings.current()
 		wait := time.Duration(cfg.Interval) * time.Second
@@ -246,6 +248,24 @@ func (a *app) monitor(root context.Context) {
 					pauseUntil = time.Time{}
 				}
 				a.check(ctx, cfg)
+				now := time.Now()
+				if a.publicProbeState == publicProbeOnline {
+					failedChecks = 0
+				} else if a.publicProbeState == publicProbeOffline && ctx.Err() == nil && (start.IsZero() || now.Before(start)) {
+					failedChecks = min(failedChecks+1, len(networkRecheckDelays))
+					retry, err := a.settings.store.loginRetry(ctx, cfg.Username)
+					if err != nil && ctx.Err() == nil {
+						a.writeLog("读取登录等待时间失败，" + err.Error())
+					}
+					next := networkRecheckAt(now, wait, failedChecks, retry.blockedUntil(now))
+					if !start.IsZero() && !next.Before(start) {
+						a.writeLog("暂停时段结束后复查网络，预计复查时间 " + end.Format(time.RFC3339))
+					} else {
+						seconds := (next.Sub(now) + time.Second - 1) / time.Second
+						a.writeLog(fmt.Sprintf("%d 秒后复查网络（%s）", seconds, next.In(beijing).Format(time.RFC3339)))
+					}
+					wait = time.Until(next)
+				}
 				if !start.IsZero() {
 					wait = min(wait, time.Until(start))
 				}
