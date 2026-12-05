@@ -104,15 +104,13 @@ func (s *settings) current() (config, checkStatus, context.Context) {
 	return s.config, s.status, s.ctx
 }
 
-func (s *settings) record(ctx context.Context, message string) (applied, changed bool) {
+func (s *settings) record(ctx context.Context, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx != ctx || ctx.Err() != nil {
-		return false, false
+		return
 	}
-	changed = s.status.Message != message
 	s.status = checkStatus{Message: message, At: time.Now()}
-	return true, changed
 }
 
 func (s *settings) save(ctx context.Context, form url.Values) (string, error) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -85,17 +87,20 @@ func newPortalClient(baseURL, serverName string) *portalClient {
 	}
 }
 
-func (p *portalClient) online(ctx context.Context) bool {
+func (p *portalClient) probe(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
 	if err != nil {
 		panic(err)
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {
-		return false
+		return errors.New(networkErrorMessage(err))
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusNoContent
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("收到 HTTP %d，预期 HTTP 204", resp.StatusCode)
+	}
+	return nil
 }
 
 func (p *portalClient) status(ctx context.Context) (netip.Addr, error) {
@@ -178,8 +183,7 @@ func (p *portalClient) request(ctx context.Context, client *http.Client, endpoin
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// HTTP 错误可能包含查询参数，因此使用固定消息。
-		return gatewayReply{}, errPortalUnavailable
+		return gatewayReply{}, fmt.Errorf("%w，%s", errPortalUnavailable, networkErrorMessage(err))
 	}
 	defer resp.Body.Close()
 	retryAfter := resp.Header.Get("Retry-After")
@@ -209,6 +213,38 @@ func (p *portalClient) request(ctx context.Context, client *http.Client, endpoin
 		return gatewayReply{}, &gatewayRateLimit{until: retryAfterTime(retryAfter, time.Now())}
 	}
 	return reply, nil
+}
+
+// HTTP 错误可能包含认证参数，只记录固定的错误描述。
+func networkErrorMessage(err error) string {
+	var dns *net.DNSError
+	var network net.Error
+	var certificate *tls.CertificateVerificationError
+	var systemRoots x509.SystemRootsError
+	var tlsHeader tls.RecordHeaderError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "请求已取消"
+	case errors.As(err, &dns):
+		if dns.Timeout() {
+			return "DNS 解析超时"
+		}
+		return "DNS 解析失败"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		return "请求超时"
+	case errors.As(err, &certificate), errors.As(err, &systemRoots):
+		return "TLS 证书验证失败"
+	case errors.As(err, &tlsHeader):
+		return "TLS 握手失败"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "连接被拒绝"
+	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
+		return "网络不可达"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "连接被重置"
+	default:
+		return "网络请求失败"
+	}
 }
 
 func (r gatewayReply) rateLimited() bool {

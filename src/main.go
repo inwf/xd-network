@@ -39,11 +39,11 @@ type pageData struct {
 }
 
 type app struct {
-	settings      *settings
-	portal        *portalClient
-	ipPortal      *portalClient
-	logs          dailyLogs
-	usingPortalIP bool
+	settings         *settings
+	portal           *portalClient
+	ipPortal         *portalClient
+	logs             dailyLogs
+	publicProbeState publicProbeState
 }
 
 func main() {
@@ -228,14 +228,23 @@ func (a *app) render(response http.ResponseWriter, ctx context.Context, statusCo
 }
 
 func (a *app) monitor(root context.Context) {
+	var pauseUntil time.Time
 	for {
 		cfg, _, ctx := a.settings.current()
 		wait := time.Duration(cfg.Interval) * time.Second
 		if cfg.Password != "" {
 			start, end, paused := cfg.Schedule.window(time.Now())
 			if paused {
+				if !end.Equal(pauseUntil) {
+					a.writeLog("按设置暂停检测，预计恢复时间 " + end.Format(time.RFC3339))
+					pauseUntil = end
+				}
 				wait = time.Until(end)
 			} else {
+				if !pauseUntil.IsZero() {
+					a.writeLog("恢复网络检测")
+					pauseUntil = time.Time{}
+				}
 				a.check(ctx, cfg)
 				if !start.IsZero() {
 					wait = min(wait, time.Until(start))
@@ -265,18 +274,24 @@ func (a *app) check(configCtx context.Context, cfg config) {
 		ctx, cancel = context.WithDeadline(configCtx, start)
 		defer cancel()
 	}
-	update := func(message string, onlyOnChange bool) bool {
-		return ctx.Err() == nil && a.update(configCtx, message, onlyOnChange)
+	update := func(message string) {
+		if ctx.Err() == nil {
+			a.settings.record(configCtx, message)
+		}
 	}
 
 	store := a.settings.store
-	publicOnline := a.portal.online(ctx)
+	wasOnline := a.publicProbeState == publicProbeOnline
+	publicOnline := a.probeConnection(ctx, "公网探测")
+	if ctx.Err() != nil {
+		return
+	}
 	if publicOnline {
-		update("公网连接正常", true)
+		update("公网连接正常")
 		retry, err := store.loginRetry(ctx, cfg.Username)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Print("读取登录退避状态失败，", err)
+				a.writeLog("读取登录退避状态失败，" + err.Error())
 			}
 			return
 		}
@@ -285,79 +300,79 @@ func (a *app) check(configCtx context.Context, cfg config) {
 		}
 	}
 	portal := a.portal
-	preferIP := false
-	ip, err := portal.status(ctx)
-	defer func() {
-		if a.usingPortalIP && !preferIP && portal == a.portal && ctx.Err() == nil && !errors.Is(err, errPortalUnavailable) {
-			a.usingPortalIP = false
-			a.writeLog("校园网认证域名恢复访问，改用域名 " + portalHost)
-		}
-	}()
-	if a.switchToPortalIP(ctx, err) {
+	reportAuthStatus := !publicOnline || !wasOnline
+	ip, err := a.queryAuth(ctx, portal, "查询认证状态", reportAuthStatus)
+	if canTryGatewayIP(ctx, err) {
 		portal = a.ipPortal
-		ip, err = portal.status(ctx)
+		ip, err = a.queryAuth(ctx, portal, "查询认证状态", reportAuthStatus)
 	}
 	if until := gatewayLockUntil(err, time.Now()); until != 0 {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		saveErr := store.recordGatewayLock(saveCtx, cfg.Username, until)
-		cancel()
 		if saveErr != nil {
-			log.Print("保存登录限制失败，", saveErr)
+			a.writeLog("保存网关登录限制失败，" + saveErr.Error())
+		} else {
+			a.logStoredLoginWait(saveCtx, cfg, "网关限制登录")
 		}
+		cancel()
 	}
 	if err == nil && !ip.IsValid() {
 		if clearErr := store.clearLoginRetry(ctx, cfg.Username, time.Now()); clearErr != nil && ctx.Err() == nil {
-			log.Print("清除登录退避失败，", clearErr)
+			a.writeLog("清除登录退避失败，" + clearErr.Error())
 		}
 	}
 	if publicOnline {
 		return
 	}
 	if err != nil {
-		update("无法确认校园网认证状态，"+err.Error(), true)
+		update("无法确认校园网认证状态，" + err.Error())
+		a.writeLog("本轮跳过登录，无法确认校园网认证状态")
 		return
 	}
 	if !ip.IsValid() {
-		update("公网检测失败，校园网认证仍在线", true)
+		update("公网检测失败，校园网认证仍在线")
+		a.writeLog("本轮跳过登录，校园网认证仍在线")
 		return
 	}
-	retry, reserved, err := store.reserveLogin(ctx, cfg.Username, time.Now())
-	preferIP = retry.preferIP
+	now := time.Now()
+	retry, reserved, err := store.reserveLogin(ctx, cfg.Username, now)
 	if err != nil {
-		update("校园网认证离线，无法保存登录退避状态", true)
+		update("校园网认证离线，无法保存登录退避状态")
+		a.writeLog("本轮跳过登录，无法保存登录退避状态：" + err.Error())
 		return
 	}
 	if !reserved {
-		update("校园网认证离线，等待下次登录", true)
+		update("校园网认证离线，等待下次登录")
+		a.logLoginWait("本轮跳过登录", retry.loginRetry, cfg.Schedule, now)
 		return
 	}
-	update("校园网认证离线，正在重新登录", false)
-	if preferIP && portal == a.portal {
-		a.usePortalIP()
+	update("校园网认证离线，正在重新登录")
+	a.writeLog("开始准备校园网登录")
+	if retry.preferIP && portal == a.portal {
 		portal = a.ipPortal
-		ip, err = portal.status(ctx)
+		ip, err = a.queryAuth(ctx, portal, "登录前查询认证状态", true)
 	}
 	submitted := false
-	preferIP = false
+	preferIP := false
 	if err == nil && ip.IsValid() {
-		args, prepareErr := portal.prepareLogin(ctx, cfg, ip)
+		args, prepareErr := a.prepareAuth(ctx, portal, cfg, ip)
 		err = prepareErr
-		if portal == a.portal && a.switchToPortalIP(ctx, err) {
+		if portal == a.portal && canTryGatewayIP(ctx, err) {
 			portal = a.ipPortal
-			ip, err = portal.status(ctx)
+			ip, err = a.queryAuth(ctx, portal, "登录前查询认证状态", true)
 			if err == nil && ip.IsValid() {
-				args, err = portal.prepareLogin(ctx, cfg, ip)
+				args, err = a.prepareAuth(ctx, portal, cfg, ip)
 			}
 		}
 		if err == nil && ip.IsValid() {
-			submitted, err = portal.login(ctx, args)
+			submitted, err = a.submitAuth(ctx, portal, args)
 			if errors.Is(err, errPortalUnavailable) && ctx.Err() == nil {
 				domainFailed := portal == a.portal
-				if domainFailed && a.switchToPortalIP(ctx, err) {
+				if domainFailed && canTryGatewayIP(ctx, err) {
 					portal = a.ipPortal
 				}
 				// 登录响应不确定时只查询状态。
-				currentIP, statusErr := portal.status(ctx)
+				currentIP, statusErr := a.queryAuth(ctx, portal, "登录响应异常后复查认证状态", true)
 				if statusErr == nil {
 					preferIP = domainFailed && portal == a.ipPortal && currentIP.IsValid()
 					if !currentIP.IsValid() {
@@ -367,54 +382,47 @@ func (a *app) check(configCtx context.Context, cfg config) {
 					err = statusErr
 				}
 			}
+		} else if err != nil {
+			a.writeLog("跳过提交登录请求，未完成登录准备")
+		} else {
+			a.writeLog("跳过提交登录请求，网关已确认在线")
 		}
+	} else if err != nil {
+		a.writeLog("跳过提交登录请求，登录前查询失败")
+	} else {
+		a.writeLog("跳过提交登录请求，网关已确认在线")
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	now := time.Now()
+	now = time.Now()
 	var saveErr error
-	if !submitted && ctx.Err() != nil {
+	released := !submitted && ctx.Err() != nil
+	if released {
 		saveErr = store.releaseLogin(saveCtx, cfg.Username, retry, now, err)
 	} else {
 		saveErr = store.finishLogin(saveCtx, cfg.Username, retry, now, err, preferIP)
 	}
 	if saveErr != nil {
-		log.Print("保存登录退避结果失败，", saveErr)
+		a.writeLog("保存登录退避结果失败，" + saveErr.Error())
+	} else if released {
+		a.writeLog("本轮登录已取消，恢复此前的退避级别")
+		a.logStoredLoginWait(saveCtx, cfg, "当前登录等待")
+	} else if err != nil {
+		a.logStoredLoginWait(saveCtx, cfg, "本轮登录流程失败")
 	}
 	cancel()
 	if err != nil {
-		update("重新登录失败，"+err.Error(), false)
+		update("重新登录失败，" + err.Error())
 		return
 	}
-	if !a.portal.online(ctx) {
-		update("校园网认证在线，公网检测尚未通过", false)
+	if !a.probeConnection(ctx, "认证确认后的公网复测") {
+		update("校园网认证在线，公网检测尚未通过")
 		return
 	}
-	if update("公网连接正常", false) {
-		a.writeLog("重新登录成功，公网连接已恢复")
-	}
+	update("公网连接正常")
 }
 
-func (a *app) switchToPortalIP(ctx context.Context, err error) bool {
-	if ctx.Err() != nil || !errors.Is(err, errPortalUnavailable) {
-		return false
-	}
-	a.usePortalIP()
-	return true
-}
-
-func (a *app) usePortalIP() {
-	if !a.usingPortalIP {
-		a.usingPortalIP = true
-		a.writeLog("校园网认证域名访问失败，改用网关 IP " + portalIP)
-	}
-}
-
-func (a *app) update(ctx context.Context, message string, onlyOnChange bool) bool {
-	applied, changed := a.settings.record(ctx, message)
-	if applied && (!onlyOnChange || changed) {
-		a.writeLog(message)
-	}
-	return applied
+func canTryGatewayIP(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && errors.Is(err, errPortalUnavailable)
 }
 
 func (a *app) maintenance(root context.Context) {
