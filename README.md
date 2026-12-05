@@ -7,6 +7,11 @@
     <a href="#设置">设置</a> ·
     <a href="#日志">日志</a>
   </p>
+  <p>
+    <a href="assets/settings-preview.webp">
+      <img src="assets/settings-preview.webp" width="800" alt="校园网自动登录设置页面，展示运营商、检测间隔、每日暂停时段和运行状态">
+    </a>
+  </p>
 </div>
 
 ## 快速开始
