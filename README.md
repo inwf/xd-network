@@ -85,4 +85,13 @@ ssh -N -L 1124:127.0.0.1:1124 用户名@服务器地址
 tail -F "data/xd-network-$(TZ=Asia/Shanghai date +%F).log"
 ```
 
+## 许可证
+
+本项目采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE) 许可证，授权范围和针对 Anthropic, PBC 及协议定义的关联方的限制见协议全文。
+
+第三方资源适用各自的许可证：
+
+- Geist 字体：[SIL Open Font License 1.1](src/assets/Geist-OFL.txt)。
+- Reicon 图标：[MIT License](src/assets/Reicon-LICENSE.txt)。
+
 <p align="center"><sub>如果 xd-network 对你有所帮助，欢迎在 <a href="https://github.com/inwf/xd-network">GitHub</a> 上点亮 Star，让更多人发现它。</sub></p>
